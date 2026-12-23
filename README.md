@@ -2,13 +2,13 @@
 
 # Fee Flow
 
+**[Open the interactive demo →](https://bckfv49.github.io/robinhood-fee-flow-scanner/)** · Explore 8,055 recorded swaps across 594 pools in your browser. No installation or wallet required.
+
 Fee Flow ranks Uniswap v3 and v4 pools on Robinhood Chain by the estimated trading fees earned per unit of active liquidity. Pick a point on the chart, open a pool and follow the individual swaps to Blockscout.
 
-![Fee Flow showing a five-minute window of recorded Robinhood Chain swaps](docs/scanner.png)
+[![Fee Flow showing a five-minute window of recorded Robinhood Chain swaps](docs/scanner.png)](https://bckfv49.github.io/robinhood-fee-flow-scanner/)
 
 ## Run locally
-
-For a quick look, download the **fee-flow** artifact from a successful [Check run](https://github.com/bckfv49/robinhood-fee-flow-scanner/actions/workflows/check.yml), extract it and open `fee-flow.html` in a recent browser. This view runs offline on the recorded swaps.
 
 For live data use Node.js 24 and npm. No wallet, signing key or database is required.
 
