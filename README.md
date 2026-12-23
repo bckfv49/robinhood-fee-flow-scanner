@@ -112,11 +112,13 @@ The [public Robinhood endpoint](https://docs.robinhood.com/chain/connecting/) is
 ```sh
 npm run check
 npm test
-npx playwright install chromium
+npx playwright install --only-shell chromium
 npm run pages
 npm run test:pages
 npm run test:ui
 ```
+
+If Chrome is installed, set `CHROME_CHANNEL=chrome` for the two browser suites to use it and skip the Chromium download. The GitHub workflow tries to launch Chrome first and installs the Playwright headless shell if needed.
 
 The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh, pause, verified history restoration and reconnection. It checks that the recording and sample report agree without RPC requests. The browser suite checks the exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 
