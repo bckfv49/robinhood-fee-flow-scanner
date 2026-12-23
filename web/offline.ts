@@ -18,6 +18,6 @@ export async function pools(seconds: number): Promise<Report> {
     hits: [],
   }
 }
-export async function swaps(id: string, seconds: number, end: number) {
-  return evidence(await snapshot, id, seconds, end)
+export async function swaps(id: string, { seconds, end, block }: Report) {
+  return evidence(await snapshot, id, seconds, end, block)
 }

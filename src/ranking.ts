@@ -3,6 +3,8 @@ import { bucketCount, type Page, type Row, type Hex, type Swap } from './model.t
 export function rank(pages: Page[], seconds: number, end = pages.at(-1)?.end ?? 0) {
   const begin = end - seconds
   const rows = new Map<Hex, Row>()
+  // A routed transaction may visit a pool several times. Count its combined contribution.
+  const current = new Map<Hex, { hash: Hex; bps: number }>()
   for (const page of pages) {
     if (page.end <= begin || page.start > end) continue
     const pools = new Map(page.pools.map((p) => [p.id, p]))
@@ -19,12 +21,28 @@ export function rank(pages: Page[], seconds: number, end = pages.at(-1)?.end ?? 
           bps: 0,
           last: 0,
           lastFee: 0,
+          transactions: 0,
+          largestTx: null,
+          largestBps: 0,
+          concentration: null,
+          previousBps: null,
           series: [],
         }
         rows.set(s.pool, row)
       }
       row.swaps++
       row.bps += s.bps
+      let tx = current.get(s.pool)
+      if (!tx || tx.hash !== s.hash) {
+        row.transactions++
+        tx = { hash: s.hash, bps: 0 }
+        current.set(s.pool, tx)
+      }
+      tx.bps += s.bps
+      if (tx.bps > row.largestBps) {
+        row.largestBps = tx.bps
+        row.largestTx = s.hash
+      }
       row.lp = row.lp === null || s.lp === null ? null : row.lp + s.lp
       row.volume = row.volume === null || s.volume === null ? null : row.volume + s.volume
       row.depth = s.depth
@@ -33,40 +51,73 @@ export function rank(pages: Page[], seconds: number, end = pages.at(-1)?.end ?? 
       const i = Math.floor(((s.time - begin - 1) * bucketCount) / seconds)
       let bucket = row.series.at(-1)
       if (!bucket || bucket[0] !== i) {
-        bucket = [i, 0, 0, 0]
+        bucket = [i, 0, 0, 0, 0]
         row.series.push(bucket)
       }
       bucket[1] += s.lp ?? 0
       bucket[2] += s.volume ?? 0
       bucket[3]++
+      bucket[4] += s.bps
     }
+  }
+  for (const row of rows.values()) {
+    if (row.bps > 0) row.concentration = 100 * (row.largestBps / row.bps)
   }
   return [...rows.values()].sort(
     (a, b) => b.bps - a.bps || b.swaps - a.swaps || a.id.localeCompare(b.id),
   )
 }
 
-export function evidence(pages: Page[], pool: string, seconds: number, end: number) {
+export function evidence(
+  pages: Page[],
+  pool: string,
+  seconds: number,
+  end: number,
+  throughBlock = Infinity,
+) {
   const events: Swap[] = []
   for (const p of pages) {
+    if (p.from > throughBlock) break
     if (p.end <= end - seconds || p.start > end) continue
     for (const s of p.swaps)
-      if (s.pool === pool && s.time > end - seconds && s.time <= end) events.push(s)
+      if (s.pool === pool && s.block <= throughBlock && s.time > end - seconds && s.time <= end)
+        events.push(s)
   }
   return events.reverse()
 }
 export function summary(pages: Page[], seconds: number) {
   const latest = pages.at(-1)
   const relevant = pages.filter((p) => p.end > (latest?.end ?? 0) - seconds)
+  const rows = rank(relevant, seconds)
+  const previousEnd = (latest?.end ?? 0) - seconds
+  const previousStart = previousEnd - seconds + 1
+  // The first second may begin midway through a block batch. Require earlier history.
+  if (pages.length && pages[0]!.start < previousStart) {
+    const previous = new Map<Hex, number>()
+    for (const p of pages) {
+      if (p.end < previousStart || p.start > previousEnd) continue
+      for (const s of p.swaps) {
+        if (s.time >= previousStart && s.time <= previousEnd)
+          previous.set(s.pool, (previous.get(s.pool) ?? 0) + s.bps)
+      }
+    }
+    for (const row of rows) row.previousBps = previous.get(row.id) ?? 0
+  }
   return {
     seconds,
-    rows: rank(relevant, seconds),
+    rows,
     start: Math.max(relevant[0]?.start ?? 0, (latest?.end ?? 0) - seconds + 1),
     end: latest?.end ?? 0,
     block: latest?.to ?? 0,
+    blockHash: latest?.hash ?? null,
+    availableSeconds: latest ? latest.end - pages[0]!.start + 1 : 0,
     from: relevant[0]?.from ?? 0,
     excluded: relevant.reduce((n, p) => n + p.excluded, 0),
-    unpriced: relevant.reduce((n, p) => n + p.unpriced, 0),
+    unpriced: relevant.reduce((total, p) => {
+      const begin = (latest?.end ?? 0) - seconds
+      if (p.start > begin) return total + p.unpriced
+      return total + p.swaps.filter((s) => s.time > begin && s.lp === null).length
+    }, 0),
     eth: latest?.eth ?? null,
   }
 }

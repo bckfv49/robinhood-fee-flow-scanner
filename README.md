@@ -31,14 +31,32 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 
 The recording in [data/mainnet.json.gz](data/mainnet.json.gz) covers blocks [145029011](https://robinhoodchain.blockscout.com/block/145029011) through [145037428](https://robinhoodchain.blockscout.com/block/145037428) on 23 December 2026, 17:13:59–17:29:10 UTC. It contains 8,055 swaps across 594 pools. The initial view shows the last five minutes and applies the filters below.
 
-## Reading the scanner
+## Try the scanner
 
-- **Compare pools.** The scanner starts at three swaps and $1,000 of modeled depth. Thin pools can produce extreme ratios after one trade. Clear the filters to see all observed pools, including those without a dollar quote.
-- **Trace a spike.** The line shows cumulative fees, volume or swap count. Bars show individual intervals. Click the chart or use the arrow keys and Enter. Open a row to inspect the input asset, protocol rate, log index and transaction.
-- **Track a pool.** Press `/` to search by token, contract address or pool ID. Stars are stored in the browser. The watchlist includes saved pools with activity in the selected window.
-- **Export a selection.** CSV follows the filters and sort order across all pages. It includes UTC boundaries, the last indexed block, contract addresses, unrounded estimates and the source mode.
+[Compare three pools](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&compare=0xd64fbda67e1015df43fa5e49f02ca844729e5f94&compare=0x714442e9a611f8561a7df108d6d925132937cfb8&compare=0x31a89afd92f9397465649ad03226c52292fc1ae5) · [Open the fee map](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&layout=map) · [See broad activity](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&minSwaps=0&minTransactions=8&maxConcentration=40)
 
-### What fee yield means
+In the default five-minute recording, WETH / DELTA ranks first at 130.58 bp. One transaction contributes 90.1% of that score. Subtract its contribution and the remaining swaps account for 12.86 bp. Open **Compare** to check how the picture changes across pools.
+
+| Screen | Pools included |
+| --- | --- |
+| Active pools | At least three swaps and $1,000 in modeled depth |
+| Broad activity | Positive fee yield, at least eight transactions and $1,000 in depth, with no transaction above 40% of yield |
+| New pools | Created in an indexed batch overlapping the selected window |
+| All pools | Every pool with a usable swap, including pools without dollar quotes |
+
+**Trace a spike** by clicking the chart or using the arrow keys and Enter. The line accumulates fees, volume or swaps. Bars show individual intervals. Open a pool to see its full-window statistics and the swaps from your selected interval. Filter the list by input token or minimum dollar value, sort by size or yield and follow a transaction to Blockscout.
+
+**Compare up to three pools** on one time axis. Start with the two highest rows in the current sort order, or choose **Compare** in a pool’s details. Search across all observed pools, including other fee tiers and protocol versions. The comparison table includes the change from the previous window when the scanner has enough history.
+
+**Switch to the map** for the largest estimated LP fees in dollars. Tile size shows fees. Color shows the share of yield from the largest transaction. The map shows up to 24 pools on desktop and 12 on small screens. Open a tile to see the swaps.
+
+**Save a screen** in Filters to keep the search, version, thresholds, order, chart metric and window. Press `/` to find a token, pair in either order, address or pool ID. Stars save pools to a separate watchlist. The browser stores named screens and stars locally.
+
+**Share** copies a link to a screen, pool or comparison. The link can include the search text and selected pool IDs. It omits saved names and the rest of the watchlist. Live links use the latest window when opened. Links from the offline file point to the public recording.
+
+**Export CSV** downloads every matching pool in the current sort order, across all pages. The separate CSV in pool details exports all matching swaps, including those below **More swaps**. Pool exports include UTC boundaries, the final block and hash, contract addresses, unrounded estimates and source mode.
+
+## What fee yield means
 
 For each swap, divide the estimated LP fee by the modeled active depth after that swap. Add those fractions over the selected interval and multiply by 10,000 to get basis points. A pool earning $2 against $10,000 of depth contributes 2 bp. The metric is a historical estimate. It does not predict returns on a position.
 
@@ -46,9 +64,9 @@ Depth models a band from `P / 1.01` to `P × 1.01` with constant active liquidit
 
 ## Telegram alerts
 
-Copy `.env.example` to `.env`. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` on the server. In **Alerts**, edit the thresholds, copy them into the same file and restart the scanner. Leave both credentials empty to run without sending messages.
+Copy `.env.example` to `.env`. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` on the server. In **Alerts**, preview how many pools match your thresholds. The preview uses all indexed pools and works in the demo. Copy the settings into the same file and restart the scanner to apply them. Leave both credentials empty to run without sending messages.
 
-By default, a pool must have been created in an indexed batch overlapping the last five minutes, reached 5 bp, recorded at least five swaps and held at least $1,000 of modeled depth. Set `ALERT_NEW_ONLY=false` to watch older pools. `ALERT_SECONDS` accepts 60, 300, 900 or 3600.
+By default, a pool must have been created in an indexed batch overlapping the last five minutes, reached 5 bp, recorded at least five swaps and held at least $1,000 of modeled depth. Set `ALERT_NEW_ONLY=false` to watch older pools. `ALERT_SECONDS` accepts 60, 300, 900 or 3600. `ALERT_MAX_TX_PERCENT` defaults to 100. Set it to 40 to exclude pools where one transaction contributed more than 40% of fee yield.
 
 The first live scan establishes a baseline. Later crossings are recorded once, with a 30-minute cooldown per pool. Another alert requires the pool to drop below a threshold and re-enter. Failed sends retry while the pool qualifies for up to five minutes. Telegram credentials stay on the server.
 
@@ -63,7 +81,7 @@ docker compose logs -f scanner
 
 Compose binds the UI to localhost. TimescaleDB stores batches and swaps in a named volume. Redis retains alert cooldowns across restarts. Stop the stack with `docker compose down`. For an existing installation set `DATABASE_URL` and `REDIS_URL` instead and run `npm start`.
 
-Use one writer per database. The live view retains about an hour in memory. Persisted swap history grows until you apply a retention policy. The HTTP API is read-only and has no built-in authentication. Keep it private or place it behind an authenticated reverse proxy.
+Use one writer per database. The live view retains just over two hours in memory so it can compare adjacent one-hour windows. Persisted swap history grows until you apply a retention policy. The HTTP API is read-only and has no built-in authentication. Keep it private or place it behind an authenticated reverse proxy.
 
 The [public Robinhood endpoint](https://docs.robinhood.com/chain/connecting/) is rate limited. Set `RPC_URL` to a dedicated mainnet RPC for continuous use. Historical calls require access to the state at each batch end. Only raise `START_BLOCKS` beyond the default 420 if the provider serves that history.
 
@@ -73,12 +91,13 @@ The [public Robinhood endpoint](https://docs.robinhood.com/chain/connecting/) is
 | --- | --- |
 | `/health` | Chain, current mode and latest indexed block. Returns 503 while syncing or unavailable |
 | `/api/pools?seconds=300` | Ranked pools, sparse chart buckets, coverage, server rule and recent crossings |
-| `/api/swaps?id=<pool>&seconds=300&end=<unix>` | Individual swap estimates, newest first. Use the end time returned by the pool report |
+| `/api/swaps?id=<pool>&seconds=300&end=<unix>&block=<height>&hash=<hash>` | Individual swap estimates, newest first. Pass `end`, `block` and `blockHash` from the report. HTTP 409 means the report has expired |
 
 ```sh
 npm run check
 npm test
 npx playwright install chromium
+npm run standalone
 npm run test:ui
 ```
 

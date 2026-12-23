@@ -4,7 +4,7 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Reader, Reorg } from './chain.ts'
 import { Alerts, message, telegram } from './alerts.ts'
-import { windows, type Page, type Report, type Rule } from './model.ts'
+import { historySeconds, windows, type Page, type Report, type Rule } from './model.ts'
 import { evidence, rank, summary } from './ranking.ts'
 import { storage } from './storage.ts'
 
@@ -28,6 +28,7 @@ const rule: Rule = {
   minSwaps: number('ALERT_SWAPS', 5, 1),
   window: number('ALERT_SECONDS', 300),
   newOnly: env.ALERT_NEW_ONLY !== 'false',
+  maxConcentration: number('ALERT_MAX_TX_PERCENT', 100, 0, 100),
 }
 if (
   !windows.some((s) => s === rule.window) ||
@@ -53,18 +54,40 @@ const state = (): Report['mode'] =>
 
 async function flushAlerts() {
   if (!token || !chat) return
-  for (const [id, p] of [...alerts.pending].slice(0, 3)) {
+  const queue = alerts.pending
+  for (const [id, p] of [...queue].slice(0, 3)) {
+    if (alerts.pending.get(id) !== p) continue
     if (await db.claim(id)) {
+      if (alerts.pending.get(id) !== p) {
+        await db.release(id)
+        continue
+      }
       try {
         await telegram(message(p.row, rule), token, chat)
       } catch {
+        // Move failed sends behind new crossings.
+        if (queue.get(id) === p) {
+          queue.delete(id)
+          queue.set(id, p)
+        }
         await db.release(id)
         console.error('Telegram delivery failed. Retrying while the pool qualifies.')
-        return
+        continue
       }
     }
-    alerts.pending.delete(id)
+    if (queue.get(id) === p) queue.delete(id)
   }
+}
+
+let delivering = false
+function scheduleDelivery() {
+  if (delivering || !token || !alerts.pending.size) return
+  delivering = true
+  void flushAlerts()
+    .catch(() => console.error('Delivery queue unavailable'))
+    .finally(() => {
+      delivering = false
+    })
 }
 
 async function index() {
@@ -96,17 +119,13 @@ async function index() {
         alerts = new Alerts()
       }
       pages.push(page)
-      while (pages[0]!.end < page.end - 3720) pages.shift()
+      while (pages[0]!.end < page.end - historySeconds) pages.shift()
       failed = false
       console.log('Blocks', from, to, '·', page.swaps.length, 'swaps ·', page.excluded, 'excluded')
       if (state() === 'live') {
         const first = pages.find((p) => p.end > page.end - rule.window)!
         alerts.update(rank(pages, rule.window), rule, page.end, first.from)
-        try {
-          await flushAlerts()
-        } catch {
-          console.error('Delivery queue unavailable')
-        }
+        scheduleDelivery()
       }
       if (to < height) delay = 100
       size = Math.min(520, size + 40)
@@ -119,7 +138,7 @@ async function index() {
         connected = false
       } else {
         failed = true
-        size = Math.max(32, Math.floor(size / 2))
+        size = Math.max(1, Math.floor(size / 2))
         delay = 10000
         // Provider errors can contain private RPC URLs and credentials.
         console.error(
@@ -133,8 +152,16 @@ async function index() {
   }
 }
 
+// Reuse aggregation across browsers for the same immutable head.
+const summaries = new Map<number, ReturnType<typeof summary>>()
 function report(seconds: number): Report {
-  return { ...summary(pages, seconds), mode: state(), rule, telegram: !!token, hits: alerts.history }
+  let cached = summaries.get(seconds)
+  const latest = pages.at(-1)
+  if (!cached || cached.blockHash !== (latest?.hash ?? null)) {
+    cached = summary(pages, seconds)
+    summaries.set(seconds, cached)
+  }
+  return { ...cached, mode: state(), rule, telegram: !!token, hits: alerts.history }
 }
 const files = new Map<string, [string, Buffer]>()
 for (const [url, mime] of Object.entries({
@@ -194,7 +221,16 @@ const server = createServer((req, res) => {
     const end = Number(q.get('end') ?? pages.at(-1)?.end)
     if (!/^0x([a-f0-9]{40}|[a-f0-9]{64})$/.test(id) || !Number.isSafeInteger(end))
       return json(res, { error: 'Invalid pool or end time' }, 400)
-    return json(res, evidence(pages, id, seconds, end))
+    const block = Number(q.get('block') ?? pages.at(-1)?.to)
+    if (!Number.isSafeInteger(block) || block <= 0 || end <= 0 || end > (pages.at(-1)?.end ?? 0))
+      return json(res, { error: 'Invalid block or time' }, 400)
+    if (q.has('block') || q.has('hash')) {
+      // Multiple blocks in the same second must not change a report already on screen.
+      const snapshot = pages.find((p) => p.to === block)
+      if (!snapshot || snapshot.end !== end || (q.has('hash') && q.get('hash') !== snapshot.hash))
+        return json(res, { error: 'Report expired. Refresh the pool list.' }, 409)
+    }
+    return json(res, evidence(pages, id, seconds, end, block))
   }
   json(res, { error: 'Not found' }, 404)
 })

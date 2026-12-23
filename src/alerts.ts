@@ -1,12 +1,14 @@
 import { explorer, name, type Hex, type Hit, type Row, type Rule } from './model.ts'
 
 export function crossings(rows: Row[], rule: Rule, previous: Set<Hex>, firstBlock: number) {
+  const ceiling = rule.maxConcentration ?? 100
   const matching = rows.filter(
     (r) =>
       r.bps >= rule.minBps &&
       r.swaps >= rule.minSwaps &&
       r.depth !== null &&
       r.depth >= rule.minDepth &&
+      (ceiling === 100 || (r.concentration !== null && r.concentration <= ceiling)) &&
       (!rule.newOnly || (r.created !== undefined && r.created >= firstBlock)),
   )
   return {
@@ -46,12 +48,15 @@ export const message = (row: Row, rule: Rule) =>
     'Robinhood Chain · Uniswap v' + row.version,
     name(row) + ' · ' + row.bps.toFixed(2) + ' bp in ' + rule.window / 60 + 'm',
     row.swaps + ' swaps · ~$' + row.depth?.toFixed(2) + ' modeled depth',
+    row.transactions +
+      ' transactions' +
+      (row.concentration === null
+        ? ''
+        : ' · largest contributed ' + row.concentration.toFixed(1) + '% of yield'),
     'Estimated LP fees only. Excludes gas and price risk.',
     row.id,
-    explorer + '/block/' + row.created,
-  ]
-    .slice(0, row.created ? 6 : 5)
-    .join('\n')
+    ...(row.created ? [explorer + '/block/' + row.created] : []),
+  ].join('\n')
 
 export async function telegram(text: string, token: string, chatId: string, send = fetch) {
   const result = await send('https://api.telegram.org/bot' + token + '/sendMessage', {

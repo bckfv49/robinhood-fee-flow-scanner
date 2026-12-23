@@ -168,7 +168,20 @@ export class Reader {
     return pools.filter((p): p is Pool => !!p)
   }
 
+  // Contract metadata is recoverable. Keep enough entries for active pools,
+  // without retaining every unrelated emitter for the lifetime of the process.
+  private trimCaches() {
+    for (const entries of [this.forks, this.symbols, this.known]) {
+      if (entries.size <= 25000) continue
+      for (const id of entries.keys()) {
+        if (id !== native) entries.delete(id)
+        if (entries.size <= 20000) break
+      }
+    }
+  }
+
   async scan(from: number, to: number, previous?: Hex): Promise<Page> {
+    this.trimCaches()
     const blockNumber = BigInt(to)
     const [first, end] = await Promise.all([this.header(from), this.header(to)])
     if (previous && first.parent !== previous) throw new Reorg()
@@ -182,15 +195,31 @@ export class Reader {
         },
       ],
     })
-    if (logs.length >= 10000 && from !== to) throw Error('Reduce page size')
+    if (logs.length >= 10000) throw Error('Reduce page size')
     const keys = new Map<Hex, Key>(),
       births = new Map<Hex, number>()
     const candidates = new Map<Hex, RpcLog[]>()
     let excluded = 0,
       unpriced = 0
+    const hashes = new Map<number, Hex>([
+      [from, first.hash],
+      [to, end.hash],
+    ])
     for (const log of logs) {
-      if (log.removed || !log.blockNumber || !log.transactionHash || !log.logIndex)
-        throw Error('Incomplete log')
+      const n = Number(log.blockNumber)
+      if (
+        log.removed ||
+        !log.blockHash ||
+        !log.blockNumber ||
+        !log.transactionHash ||
+        !log.logIndex ||
+        !Number.isSafeInteger(n) ||
+        n < from ||
+        n > to
+      )
+        throw Error('Incomplete or out-of-range log')
+      if (hashes.has(n) && hashes.get(n) !== log.blockHash) throw new Reorg()
+      hashes.set(n, log.blockHash)
       const address = lower(log.address),
         sig = log.topics[0]
       if (sig === signatures[2] && address === manager) {
@@ -248,15 +277,18 @@ export class Reader {
       times.set(n, b.time)
     })
     const swaps: Swap[] = []
-    const seen = new Set<string>()
+    const seen = new Map<string, Hex>()
     for (const log of valid) {
       const pool = log.topics[0] === signatures[0] ? lower(log.address) : log.topics[1]!
       const p = poolMap.get(pool)!
       const block = Number(log.blockNumber),
         index = Number(log.logIndex)
       const unique = block + '-' + index
-      if (seen.has(unique)) continue
-      seen.add(unique)
+      if (seen.has(unique)) {
+        if (seen.get(unique) !== log.transactionHash) throw new Reorg()
+        continue
+      }
+      seen.set(unique, log.transactionHash!)
       const trade = p.version === 3 ? decode(v3, log).args : decode(v4, log).args
       const metrics = estimate(p, trade, cuts.get(pool)!, eth)
       if (!metrics) {

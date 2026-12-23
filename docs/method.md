@@ -13,7 +13,7 @@ The [Robinhood Chain RPC](https://docs.robinhood.com/chain/connecting/) must ret
 | [v4 PositionManager](https://github.com/Uniswap/v4-periphery/blob/main/src/PositionManager.sol) | `0x58daec3116aae6d93017baaea7749052e8a04fa7` | For older pools, look up the first 25 bytes of the ID and check the full key hash |
 | v4 StateView | `0xf3334192d15450cdd385c8b70e03f9a6bd9e673b` | Read protocol settings and the native/USDG reference price |
 
-New v4 keys are also read from `Initialize`. A pool created outside the indexed range may be missing from PositionManager. Such logs are excluded, along with v3 forks and swaps with zero active liquidity. Counts in the network panel cover all overlapping batches. Row totals and chart intervals use exact timestamp boundaries.
+New v4 keys are also read from `Initialize`. A pool created outside the indexed range may be missing from PositionManager. Such logs are excluded, along with v3 forks and swaps with zero active liquidity. Excluded logs in the network panel cover overlapping batches. The unpriced count covers only the selected seconds before any screen filters. Row totals and chart intervals use exact timestamp boundaries.
 
 ## Calculation
 
@@ -40,9 +40,17 @@ The [USDG contract](https://docs.paxos.com/guides/stablecoin/usdg/mainnet) at `0
 
 Input is valued at the post-swap pool price. Large trades, price manipulation and stablecoin deviations can distort dollar figures. For tokenized shares the values refer to raw on-chain balances. No stock multiplier is required for the reserve ratio. Unquoted pools retain a basis-point score and have null dollar fields. No token is recognized as a quote asset by symbol alone.
 
+## Comparing activity
+
+A single routed transaction can swap against the same pool several times. Within each pool, Fee Flow groups the swap contributions by transaction hash before choosing the largest. **Top tx** is that transaction’s share of total fee yield. With zero yield the share is undefined. Any maximum share below 100% requires a defined value, so a pool with no fees drops out of that screen. **Without top tx** subtracts its contribution while holding all the other observed events fixed. A different trading path could have changed the price and liquidity.
+
+The change below a pool’s score is measured in basis points. For a window of length `s` ending at `t`, the current interval is `(t − s, t]` and the previous one is `(t − 2s, t − s]`. A pool with no prior swaps starts at zero when coverage is complete. If indexing starts during the previous interval or later, the prior value is null and the change is hidden. Coverage must begin before the first included second because several blocks can share a timestamp.
+
+A pool with any unquoted swaps has null fee and volume totals for that window. The chart excludes that pool from dollar series and includes it in swap counts. The map ranks positive, priced LP fees after filtering. Its color encodes the largest transaction’s share of yield in four bands bounded by 25%, 50% and 75%.
+
 ## Reproducing a row
 
-The report includes swaps in `(end − seconds, end]`, using Unix seconds. Chart buckets are equal in duration. Request the same pool ID, end and window from `/api/swaps`. Add the per-event `bps` fields to reproduce the score. Use the transaction hash and log number to locate a swap in Blockscout.
+The report includes swaps in `(end − seconds, end]`, using Unix seconds. The chart divides the requested duration into 60 buckets and clips the visible range to available history. Each sparse bucket contains its zero-based index, LP fees in USD, volume in USD, swap count and yield in basis points. For a pinned view, send the same pool ID, window, `end`, `block` and `hash` (the report’s `blockHash`) to `/api/swaps`. Pinning the block excludes later blocks in the same second. If the batch expires or its hash changes, refresh the report after HTTP 409. Add the per-event `bps` fields to reproduce the score. Use the transaction hash and log number to locate a swap in Blockscout.
 
 The included recording has two direct USDG inputs checked by `npm run verify:chain`.
 

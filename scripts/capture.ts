@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 import { Reader } from '../src/chain.ts'
 import type { Page } from '../src/model.ts'
@@ -27,5 +27,6 @@ for (let from = height - count + 1; from <= height; from += 1000) {
   pages.push(page)
 }
 await mkdir('data', { recursive: true })
-await writeFile('data/mainnet.json.gz', gzipSync(JSON.stringify(pages), { level: 9 }))
+await writeFile('data/capture.tmp', gzipSync(JSON.stringify(pages), { level: 9 }))
+await rename('data/capture.tmp', 'data/mainnet.json.gz')
 console.log('Saved', pages[0]!.from, height, new Date(pages.at(-1)!.end * 1000).toISOString())

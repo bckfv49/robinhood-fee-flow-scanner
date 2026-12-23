@@ -19,6 +19,7 @@
           <button id="pins" aria-pressed="false">
             <i data-icon="star"></i>Watchlist <span id="pin-count"></span>
           </button>
+          <button id="compare"><i data-icon="compare"></i>Compare</button>
           <button id="alerts"><i data-icon="bell"></i>Alerts</button>
         </nav>
         <div class="tools">
@@ -57,7 +58,12 @@
             <button data-window="60">1m</button><button data-window="300" aria-pressed="true">5m</button>
             <button data-window="900">15m</button><button data-window="3600">1h</button>
           </div>
-          <button class="outlined" id="export" disabled><i data-icon="download"></i>Export CSV</button>
+          <button class="outlined" id="share" aria-label="Share screen" title="Copy a link to this view">
+            <i data-icon="share"></i><span>Share</span>
+          </button>
+          <button class="outlined" id="export" aria-label="Export CSV" title="Export CSV" disabled>
+            <i data-icon="download"></i><span>Export CSV</span>
+          </button>
         </div>
       </section>
       <div class="notice" role="status" id="notice" hidden></div>
@@ -86,15 +92,29 @@
         </div>
         <aside aria-label="Breakdown" id="breakdown"></aside>
       </section>
+      <p class="coverage" id="coverage" hidden></p>
       <section aria-label="Ranked pools">
         <div class="table-tools">
           <h2>Pools <span id="count"></span></h2>
+          <div class="segments" role="group" id="layouts" aria-label="Pool view">
+            <button data-layout="0" aria-label="Table view" title="Table view" aria-pressed="true">
+              <i data-icon="table"></i>
+            </button>
+            <button data-layout="1" aria-label="Fee map" title="Fee map" aria-pressed="false">
+              <i data-icon="map"></i>
+            </button>
+          </div>
+          <label class="picker"
+            ><select id="screens" aria-label="Pool screen">
+              <option>Active pools</option></select
+            ><i data-icon="chevron"></i
+          ></label>
           <div class="search">
             <i data-icon="search"></i
             ><input
               id="query"
               type="search"
-              placeholder="Token or address"
+              placeholder="Pair, token or address"
               aria-label="Search token or address"
               autocomplete="off"
               maxlength="96"
@@ -108,11 +128,16 @@
             <i data-icon="filter"></i>Filters <span id="applied"></span>
           </button>
         </div>
+        <div class="context">
+          <span id="context"></span
+          ><select id="order" aria-label="Sort pools"></select>
+        </div>
         <div class="table-box">
           <table aria-label="Liquidity pools">
             <thead id="head"></thead>
             <tbody id="rows"></tbody>
           </table>
+          <div id="map" hidden></div>
           <div class="empty" id="empty">Reading on-chain swaps…</div>
           <div class="pages" id="pagination"></div>
         </div>

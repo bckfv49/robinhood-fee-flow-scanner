@@ -1,6 +1,7 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import postgres from 'postgres'
 import { createClient } from 'redis'
-import type { Page, Swap, Hex } from './model.ts'
+import { historySeconds, type Page, type Swap, type Hex } from './model.ts'
 
 const scope = 'fee-flow:4663:'
 export async function storage(db?: string, redisUrl?: string) {
@@ -11,7 +12,7 @@ export async function storage(db?: string, redisUrl?: string) {
         disableOfflineQueue: true,
         socket: {
           connectTimeout: 4000,
-          reconnectStrategy: (n) => (n > 4 ? false : Math.min(250 * n, 1500)),
+          reconnectStrategy: (n) => Math.min(250 * (n + 1), 10000),
         },
       })
     : null
@@ -30,13 +31,17 @@ export async function storage(db?: string, redisUrl?: string) {
   }
   if (cache) {
     cache.on('error', () => console.error('Redis unavailable'))
-    await cache.connect()
+    // Redis is a delivery guard. Its outage must not stop block ingestion.
+    await Promise.race([
+      cache.connect().catch(() => console.error('Redis connection failed')),
+      wait(4000, undefined, { ref: false }),
+    ])
   }
   return {
     async restore(): Promise<Page[]> {
       if (!sql) return []
       const recent = await sql`SELECT meta FROM flow_pages WHERE (meta->>'end')::bigint >=
-        extract(epoch FROM now())-3720 ORDER BY first_block`
+        extract(epoch FROM now())-${historySeconds} ORDER BY first_block`
       const pages = recent.map((r) => ({ ...r.meta, swaps: [] }) as Page)
       if (!pages.length) return []
       // Never bridge a gap left by a long outage.
@@ -61,8 +66,11 @@ export async function storage(db?: string, redisUrl?: string) {
       if (!sql) return
       const { swaps, ...meta } = page
       await sql.begin(async (t) => {
-        await t`DELETE FROM flow_pages WHERE last_block>=${page.from}`
-        await t`DELETE FROM flow_swaps WHERE block_no>=${page.from}`
+        // If a fork splits a saved batch, remove the entire invalid batch, including its prefix.
+        const removed =
+          await t`DELETE FROM flow_pages WHERE last_block>=${page.from} RETURNING first_block`
+        const boundary = removed.reduce((n, r) => Math.min(n, Number(r.first_block)), page.from)
+        await t`DELETE FROM flow_swaps WHERE block_no>=${boundary}`
         await t`INSERT INTO flow_pages VALUES (${page.from},${page.to},${JSON.stringify(meta)}::text::jsonb)`
         if (swaps.length)
           await t`INSERT INTO flow_swaps

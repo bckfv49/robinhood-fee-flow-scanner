@@ -1,3 +1,5 @@
+import type { Report, Swap } from '../src/model.ts'
+import { defaultView, select } from '../web/selection.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -35,7 +37,7 @@ try {
     const snapshot = process.env.SCREENSHOTS
     for (const width of [1440, 1024, 768, 600, 390, 360, 320]) {
       await p.setViewportSize({ width, height: width > 900 ? 960 : 844 })
-      await wait(100)
+      await wait(120)
       if (snapshot && (width === 1440 || width === 390)) {
         await p.screenshot({ path: snapshot + '/' + width + '.png' })
       }
@@ -47,8 +49,8 @@ try {
     }
     await p.setViewportSize({ width: 390, height: 844 })
     await p.locator('#filters').click()
-    await p.locator('input[name=depth]').fill('0')
-    await p.locator('input[name=swaps]').fill('0')
+    await p.locator('input[name=minDepth]').fill('0')
+    await p.locator('input[name=minSwaps]').fill('0')
     await p.locator('button[type=submit]').click()
     await p.locator('[data-version="4"]').click()
     assert.equal(await p.locator('tbody .badge').first().textContent(), 'v4')
@@ -91,19 +93,186 @@ try {
     await p.locator('#guide').click()
     assert.ok(await p.locator('dialog').isVisible())
     await p.keyboard.press('Escape')
-    await p.mouse.move(0, 0)
-    const check = await new AxeBuilder({ page: p })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-      .analyze()
-    for (const v of check.violations)
-      errors.push(
-        v.id +
-          ' ' +
-          v.nodes
-            .slice(0, 2)
-            .map((n) => n.target + ' ' + n.failureSummary)
-            .join(' '),
-      )
+    // Capture link and config writes without changing the user's system clipboard.
+    await p.evaluate(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value: string) => {
+            document.body.dataset.copied = value
+          },
+        },
+      }),
+    )
+    const copied = async () => p.evaluate(() => document.body.dataset.copied!)
+    const fits = async (label: string) => {
+      const extra = await p.locator('#body').evaluate((el) => el.scrollWidth - el.clientWidth)
+      if (extra > 1) errors.push(label + ' overflows dialog by ' + extra)
+    }
+    const audit = async (label: string) => {
+      await p.mouse.move(0, 0)
+      await wait(240)
+      const check = await new AxeBuilder({ page: p })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+      for (const v of check.violations)
+        errors.push(
+          label +
+            ' ' +
+            v.id +
+            ' ' +
+            v.nodes
+              .slice(0, 2)
+              .map((n) => n.target + ' ' + n.failureSummary)
+              .join(' '),
+        )
+    }
+    const poolReport = (await (await fetch(base + '/api/pools?seconds=300')).json()) as Report
+    const active = select(poolReport, defaultView())
+    const pool = active[0]!
+    const params = new URLSearchParams({
+      seconds: '300',
+      id: pool.id,
+      end: String(poolReport.end),
+      block: String(poolReport.block),
+      hash: poolReport.blockHash!,
+    })
+    const response = await fetch(base + '/api/swaps?' + params)
+    assert.equal(response.status, 200)
+    assert.equal(((await response.json()) as Swap[]).length, pool.swaps)
+    params.set('hash', '0x' + '0'.repeat(64))
+    assert.equal((await fetch(base + '/api/swaps?' + params)).status, 409)
+
+    await p.locator('[data-window="300"]').click()
+    await p.waitForSelector('[data-window="300"][aria-pressed=true]')
+    await p.locator('#screens').selectOption('preset:Active pools')
+    if (!(await p.locator('#head .bps[aria-sort=descending]').count()))
+      await p.locator('[data-sort=bps]').click()
+    await p.locator('[data-metric="0"]').click()
+    assert.equal(await p.locator('#count').innerText(), String(active.length))
+    assert.ok(await p.locator('.movement').first().isVisible())
+    await p.locator('#compare').click()
+    assert.equal(await p.locator('[data-drop]').count(), 2)
+    assert.equal(await p.locator('.compare-plot [class^=stroke]').count(), 2)
+    await p.locator('#find-pool').fill(active[2]!.id)
+    await p.keyboard.press('Enter')
+    assert.equal(await p.locator('[data-drop]').count(), 3)
+    await p.locator('[data-axis="2"]').click()
+    if (snapshot) await p.screenshot({ path: snapshot + '/compare.png' })
+    await p.locator('#compare-link').click()
+    const comparison = new URL(await copied())
+    const hash = new URLSearchParams(comparison.hash.slice(1))
+    assert.deepEqual(
+      hash.getAll('compare'),
+      active.slice(0, 3).map((r) => r.id),
+    )
+    assert.equal(hash.get('axis'), '2')
+    const shared = await context.newPage()
+    try {
+      await shared.goto(comparison.href)
+      await shared.locator('[data-axis="2"][aria-pressed="true"]').waitFor()
+      assert.equal(await shared.locator('[data-drop]').count(), 3)
+    } finally {
+      await shared.close()
+    }
+    await audit('Compare')
+    await p.setViewportSize({ width: 320, height: 760 })
+    await fits('Compare')
+    await p.locator('[data-drop]').last().click()
+    await p.locator('[data-compare-pool]').first().click()
+    await p.waitForSelector('.trade a')
+    await fits('Pool details')
+    await p.locator('#return').click()
+    assert.equal(await p.locator('[data-axis="2"]').getAttribute('aria-pressed'), 'true')
+    await p.keyboard.press('Escape')
+
+    await p.locator('#query').fill(
+      pool.assets
+        .map((a) => a.symbol)
+        .reverse()
+        .join(' / '),
+    )
+    assert.ok(await p.locator('[data-id="' + pool.id + '"]').isVisible())
+    await p.locator('#pins').click()
+    await p.locator('#scanner').click()
+    assert.equal(
+      await p.locator('#query').inputValue(),
+      pool.assets
+        .map((a) => a.symbol)
+        .reverse()
+        .join(' / '),
+    )
+    await p.locator('#filters').click()
+    await fits('Pool filters')
+    await p.locator('[name=minTransactions]').fill('2')
+    await p.locator('[name=title]').fill('Test / <one>')
+    await p.locator('#save-screen').click()
+    assert.equal(await p.locator('#screens').inputValue(), 'saved:Test / <one>')
+    await p.locator('#share').click()
+    const screen = new URL(await copied())
+    assert.equal(new URLSearchParams(screen.hash.slice(1)).get('minTransactions'), '2')
+    assert.ok(!screen.href.includes('Test'))
+    await p.reload()
+    await p.locator('#screens').selectOption('saved:Test / <one>')
+    assert.ok(await p.locator('[data-id="' + pool.id + '"]').isVisible())
+    await p.locator('#filters').click()
+    await p.locator('[data-remove]').click()
+    await p.locator('#remove').click()
+    assert.equal(await p.locator('#screens option[value^="saved:"]').count(), 0)
+    await p.locator('#query').fill('')
+    await p.locator('#screens').selectOption('preset:Broad activity')
+    const expected = poolReport.rows.filter(
+      (r) =>
+        r.depth !== null &&
+        r.depth >= 1000 &&
+        r.transactions >= 8 &&
+        r.concentration !== null &&
+        r.concentration <= 40,
+    )
+    assert.equal(await p.locator('#count').innerText(), String(expected.length))
+    await p.locator('#screens').selectOption('preset:All pools')
+    const unquoted = poolReport.rows.find((r) => r.lp === null)
+    if (unquoted) {
+      await p.locator('#query').fill(unquoted.id)
+      assert.equal(await p.locator('#amount').innerText(), '—')
+      assert.ok(await p.locator('#coverage').isVisible())
+      await p.locator('#query').fill('')
+    }
+    await p.locator('#screens').selectOption('preset:Active pools')
+    await p.locator('[data-layout="1"]').click()
+    assert.ok((await p.locator('.tile').count()) <= 12)
+    await p.setViewportSize({ width: 1440, height: 960 })
+    await p.waitForFunction(() => document.querySelectorAll('.tile').length > 12)
+    await audit('Fee map')
+    if (snapshot) await p.locator('.table-box').screenshot({ path: snapshot + '/map.png' })
+    await p.locator('.tile').first().click()
+    await p.waitForSelector('.trade a')
+    await p.locator('#trade-sort').selectOption('yield')
+    await p.locator('#side').selectOption({ index: 1 })
+    await p.locator('#minimum').fill('99999999999')
+    assert.ok(await p.locator('#export-swaps').isDisabled())
+    await p.locator('#side').selectOption({ index: 0 })
+    await p.locator('#minimum').fill('0')
+    const swapsDownload = p.waitForEvent('download')
+    await p.locator('#export-swaps').click()
+    let swapsCsv = ''
+    for await (const part of await (await swapsDownload).createReadStream()) swapsCsv += part.toString()
+    assert.match(swapsCsv, /input_address/)
+    const lines = swapsCsv.split('\r\n').slice(1)
+    assert.ok(lines.length > 0)
+    const scores = lines.map((row) => Number(row.split('","').at(-1)!.replace('"', '')))
+    for (let i = 1; i < scores.length; i++) assert.ok(scores[i - 1]! >= scores[i]!)
+    await audit('Swaps')
+    await p.locator('#close').click()
+    await p.locator('[data-layout="0"]').click()
+    await p.locator('#alerts').click()
+    await p.locator('#alert-form [name=top]').fill('40')
+    await p.locator('#alert-form [name=window]').selectOption('60')
+    await p.waitForSelector('#preview strong')
+    assert.match(await p.locator('#settings').innerText(), /ALERT_MAX_TX_PERCENT=40/)
+    assert.match(await p.locator('#settings').innerText(), /ALERT_SECONDS=60/)
+    await audit('Alert preview')
+    await p.locator('#close').click()
+    await audit('Scanner')
     assert.equal((await fetch(base + '/api/pools?seconds=-1')).status, 400)
     assert.equal((await fetch(base + '/api/swaps?id=foo')).status, 400)
     assert.equal((await fetch(base + '/.env')).status, 404)
@@ -113,7 +282,9 @@ try {
       await context.setOffline(true)
       await p.goto(pathToFileURL(standalone).href)
       await p.waitForSelector('tbody tr')
-      await p.locator('tbody .pair').first().click()
+      await p.locator('#compare').click()
+      await p.waitForSelector('.compare-plot')
+      await p.locator('[data-compare-pool]').first().click()
       await p.waitForSelector('.trade a')
       await p.keyboard.press('Escape')
       await p.locator('[data-window="900"]').click()

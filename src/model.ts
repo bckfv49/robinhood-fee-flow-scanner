@@ -52,6 +52,8 @@ export const manager = '0x8366a39cc670b4001a1121b8f6a443a643e40951'
 export const explorer = 'https://robinhoodchain.blockscout.com'
 export const windows = [60, 300, 900, 3600] as const
 export const bucketCount = 60
+// Two complete windows plus slack for report lookups while a new batch arrives.
+export const historySeconds = 2 * Math.max(...windows) + 120
 export const short = (s: string) => s.slice(0, 6) + '…' + s.slice(-4)
 export const name = (p: Pool) => p.assets.map((a) => a.symbol).join(' / ')
 export const dynamic = 0x800000
@@ -64,8 +66,13 @@ export interface Row extends Pool {
   bps: number
   last: number
   lastFee: number
-  // Sparse [bucket, fees, volume, swaps] entries keep the API small.
-  series: [number, number, number, number][]
+  transactions: number
+  largestTx: Hex | null
+  largestBps: number
+  concentration: number | null
+  previousBps: number | null
+  // Sparse [bucket, fees, volume, swaps, yield in bp] entries keep the API small.
+  series: [number, number, number, number, number][]
 }
 export interface Rule {
   minSwaps: number
@@ -73,6 +80,7 @@ export interface Rule {
   minBps: number
   window: number
   newOnly: boolean
+  maxConcentration?: number
 }
 export interface Hit {
   time: number
@@ -91,6 +99,8 @@ export interface Report {
   start: number
   end: number
   block: number
+  blockHash: Hex | null
+  availableSeconds: number
   from: number
   seconds: number
   excluded: number

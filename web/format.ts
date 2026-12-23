@@ -18,9 +18,18 @@ import {
   Copy,
   Info,
   Clock,
-  ExternalLink,
-  Check,
+  GitCompareArrows,
+  Link2,
+  ArrowLeft,
+  Plus,
+  Trash2,
+  Bookmark,
+  LayoutDashboard,
+  Table2,
+  ChevronDown,
 } from 'lucide'
+import { delta } from './selection.ts'
+import type { Row } from '../src/model.ts'
 import { native, weth, usdG, short, type Asset, type Pool } from '../src/model.ts'
 
 const icons = {
@@ -42,8 +51,15 @@ const icons = {
   copy: Copy,
   info: Info,
   clock: Clock,
-  external: ExternalLink,
-  check: Check,
+  compare: GitCompareArrows,
+  share: Link2,
+  back: ArrowLeft,
+  plus: Plus,
+  trash: Trash2,
+  save: Bookmark,
+  map: LayoutDashboard,
+  table: Table2,
+  chevron: ChevronDown,
 }
 export function icon(key: keyof typeof icons) {
   return createElement(icons[key], {
@@ -112,3 +128,24 @@ export function csv(values: (string | number | null)[][]) {
     )
     .join('\r\n')
 }
+export const shareText = (v: number | null) =>
+  v === null ? '—' : (v > 0 && v < 0.1 ? '<0.1' : Number(v.toFixed(1))) + '%'
+export function change(r: Row) {
+  const d = delta(r)
+  if (d === null) return '—'
+  return (d > 0 ? '+' : d < 0 ? '−' : '') + basis(Math.abs(d)) + ' bp'
+}
+export function period(seconds: number) {
+  return seconds % 60 === 0 ? seconds / 60 + 'm' : seconds + 's'
+}
+export const activeDuration = (r: { start: number; end: number }) =>
+  r.end ? Math.max(0, r.end - r.start + 1) : 0
+export function download(rows: (string | number | null)[][], filename: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' }))
+  a.download = filename
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+export const input = (label: string, key: string, value: number, step = 'any', max = 1e9, min = 0) =>
+  `<label>${label}<input type="number" step="${step}" required min="${min}" max="${max}" name="${key}" value="${value}"></label>`
