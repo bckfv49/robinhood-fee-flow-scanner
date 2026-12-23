@@ -164,6 +164,7 @@ export function reportHTML(
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+${mark ? '<link rel="icon" href="' + escape(mark) + '">' : ''}
 <title>Fee Flow · ${date(d.end)} · ${last}</title><style>${stylesheet}</style></head>
 <body><main>
 <header><div class="brand">${mark ? '<img alt="" src="' + escape(mark) + '">' : ''}Fee Flow</div><span>Robinhood Chain · 4663<br>Uniswap v3 &amp; v4</span></header>

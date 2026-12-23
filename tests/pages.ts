@@ -140,6 +140,10 @@ try {
   assert.equal(await p.locator('tbody tr').count(), Number(matches))
   assert.equal(await p.locator('.metrics b').first().innerText(), total)
   assert.equal(await p.locator('script').count(), 0)
+  assert.match(
+    (await p.locator('link[rel="icon"]').getAttribute('href')) ?? '',
+    /^data:image\/svg\+xml;base64,/,
+  )
   for (const width of [320, 390, 680, 681, 1100]) {
     await p.setViewportSize({ width, height: 844 })
     assert.ok(
