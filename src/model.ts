@@ -91,6 +91,7 @@ export interface Hit {
 }
 
 export interface Report {
+  webRpc?: string
   mode: 'replay' | 'live' | 'syncing' | 'stale'
   telegram: boolean
   rule: Rule
@@ -101,6 +102,7 @@ export interface Report {
   block: number
   blockHash: Hex | null
   availableSeconds: number
+  bucketSeconds: number
   from: number
   seconds: number
   excluded: number

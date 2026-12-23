@@ -2,15 +2,25 @@
 
 # Fee Flow
 
-**[Open the interactive demo →](https://bckfv49.github.io/robinhood-fee-flow-scanner/)** · Explore 8,055 recorded swaps across 594 pools in your browser. No installation or wallet required.
+**[Open the live scanner →](https://bckfv49.github.io/robinhood-fee-flow-scanner/)** · [Explore a recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html)
+
+Watch Uniswap activity on Robinhood Chain directly in your browser. No installation, account, API key or wallet required.
 
 Fee Flow ranks Uniswap v3 and v4 pools on Robinhood Chain by the estimated trading fees earned per unit of active liquidity. Pick a point on the chart, open a pool and follow the individual swaps to Blockscout.
 
 [![Fee Flow showing a five-minute window of recorded Robinhood Chain swaps](docs/scanner.png)](https://bckfv49.github.io/robinhood-fee-flow-scanner/)
 
+## Live on GitHub Pages
+
+Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. **Collecting history** shows the duration covered so far. The first few seconds of activity appear as soon as the first scan finishes.
+
+The browser reads public data from [Pinax](https://pinax.network/chain/robinhood) with the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/) as a backup. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically. Opening a pool holds the displayed report steady until you close it.
+
+Each tab keeps its own rolling history in memory. Loading the page again starts a fresh scan. Background tabs pause requests and resume when visible. After a long gap, the scanner starts a new window. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
+
 ## Run locally
 
-For live data use Node.js 24 and npm. No wallet, signing key or database is required.
+Use Node.js 24 and npm for continuous indexing, persistent history or Telegram delivery. The browser version supports alert previews. No wallet or signing key is required.
 
 ```sh
 git clone https://github.com/bckfv49/robinhood-fee-flow-scanner.git
@@ -25,6 +35,7 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | --- | --- |
 | `npm start` | Index live swaps and serve the dashboard |
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
+| `npm run pages` | Build the public live scanner and a separate `snapshot.html` in `dist/pages/` |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |
 | `npm run verify:chain` | Compare a recorded USDG swap from each protocol with its original transaction receipt |
@@ -33,9 +44,9 @@ The recording in [data/mainnet.json.gz](data/mainnet.json.gz) covers blocks [145
 
 ## Try the scanner
 
-[Compare three pools](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&compare=0xd64fbda67e1015df43fa5e49f02ca844729e5f94&compare=0x714442e9a611f8561a7df108d6d925132937cfb8&compare=0x31a89afd92f9397465649ad03226c52292fc1ae5) · [Open the fee map](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&layout=map) · [See broad activity](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&minSwaps=0&minTransactions=8&maxConcentration=40)
+[Compare three pools](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html#seconds=300&compare=0xd64fbda67e1015df43fa5e49f02ca844729e5f94&compare=0x714442e9a611f8561a7df108d6d925132937cfb8&compare=0x31a89afd92f9397465649ad03226c52292fc1ae5) · [Open the fee map](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&layout=map) · [See broad activity](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&minSwaps=0&minTransactions=8&maxConcentration=40)
 
-In the default five-minute recording, WETH / DELTA ranks first at 130.58 bp. One transaction contributes 90.1% of that score. Subtract its contribution and the remaining swaps account for 12.86 bp. Open **Compare** to check how the picture changes across pools.
+In the recording’s final five minutes, WETH / DELTA ranks first at 130.58 bp. One transaction contributes 90.1% of that score. Subtract its contribution and the remaining swaps account for 12.86 bp. Open **Compare** to check how the picture changes across pools.
 
 | Screen | Pools included |
 | --- | --- |
@@ -97,9 +108,12 @@ The [public Robinhood endpoint](https://docs.robinhood.com/chain/connecting/) is
 npm run check
 npm test
 npx playwright install chromium
-npm run standalone
+npm run pages
+npm run test:pages
 npm run test:ui
 ```
+
+The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh and reconnection. It also checks that the recording runs without RPC requests.
 
 For the integration test use a disposable TimescaleDB database with a name ending in `_test` and a test Redis instance. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` and run `npm run test:storage`. The [workflow](.github/workflows/check.yml) creates both services for each run.
 

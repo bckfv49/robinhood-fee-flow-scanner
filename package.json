@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "node scripts/build.ts",
+    "pages": "node scripts/standalone.ts && node scripts/pages.ts",
     "standalone": "node scripts/standalone.ts",
     "start": "node scripts/build.ts && node --env-file-if-exists=.env src/server.ts",
     "replay": "node scripts/build.ts && node src/server.ts --replay",
@@ -20,6 +21,7 @@
     "format": "prettier --write src web scripts tests",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
+    "test:pages": "node tests/pages.ts",
     "test:ui": "node scripts/build.ts && node tests/browser.ts"
   },
   "dependencies": {

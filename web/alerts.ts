@@ -8,7 +8,7 @@ export function alertSettings(d: Report, open: (title: string, html: string) => 
   open(
     'Alerts',
     `
-    ${line('Telegram', d.telegram ? 'Configured' : d.mode === 'replay' ? 'Off in snapshot' : 'Not configured')}
+    ${line('Telegram', d.telegram ? 'Configured' : d.mode === 'replay' ? 'Off in snapshot' : d.webRpc ? 'Preview only' : 'Not configured')}
     <p>One alert on entering the rule after startup. A new crossing requires a drop below the threshold and a 30-minute cooldown.</p>
     <h3>Rule preview</h3>
     <p>Test the server rule on all indexed pools. Editing this form sends no messages.</p>
@@ -27,7 +27,7 @@ export function alertSettings(d: Report, open: (title: string, html: string) => 
       <pre id="settings"></pre><button type="button" class="outlined" id="copy-rule">${icon('copy')}Copy thresholds</button>
     </form>
     <h3>Recent crossings</h3>
-    ${d.hits.map((h) => line(escape(h.pair) + ' · v' + h.version, basis(h.bps) + ' bp · ' + clock(h.time) + ' UTC')).join('') || '<p>' + (d.mode === 'replay' ? 'Run the live scanner to collect alerts.' : 'No crossings since startup.') + '</p>'}
+    ${d.hits.map((h) => line(escape(h.pair) + ' · v' + h.version, basis(h.bps) + ' bp · ' + clock(h.time) + ' UTC')).join('') || '<p>' + (d.mode === 'replay' || d.webRpc ? 'Run the server to deliver Telegram alerts.' : 'No crossings since startup.') + '</p>'}
   `,
   )
   const form = $<HTMLFormElement>('#alert-form')

@@ -145,8 +145,8 @@ export async function inspect(
     back?: () => void
   },
 ) {
-  const step = d.seconds / bucketCount
-  const to = bin === undefined ? d.end : d.end - d.seconds + (bin + 1) * step
+  const step = d.bucketSeconds
+  const to = bin === undefined ? d.end : d.end - (bucketCount - 1 - bin) * step
   const from = bin === undefined ? d.start : Math.max(d.start, to - step + 1)
   const [a, b] = r.assets
   const share =

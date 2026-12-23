@@ -49,8 +49,8 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
 
   const w = Math.max(200, node.clientWidth),
     h = node.clientHeight
-  const step = report.seconds / bucketCount
-  const start = report.end - report.seconds
+  const step = report.bucketSeconds
+  const start = report.end - step * bucketCount
   const first = Math.max(0, Math.min(bucketCount - 1, Math.floor((report.start - start - 1) / step)))
   const n = bucketCount - first
   const right = w - 8,
@@ -77,7 +77,7 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
     return `<path d="M${left} ${y(value)}H${right}" class="grid"/>
       <text x="0" y="${y(value) + 4}">${label}</text>`
   }).join('')
-  const count = w < 340 ? 2 : w < 500 ? 3 : w < 600 ? 4 : 6
+  const count = Math.min(n, w < 340 ? 2 : w < 500 ? 3 : w < 600 ? 4 : 6)
   const times = Array.from({ length: count + 1 }, (_, i) => {
     const j = i / count
     const t = Math.max(report.start - 1, Math.round(start + step * (first + j * n)))

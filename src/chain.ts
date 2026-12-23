@@ -68,16 +68,21 @@ export class Reader {
   known = new Map<Hex, Pool>()
   forks = new Set<Hex>()
   symbols = new Map<Hex, string>([[native, 'ETH']])
-  constructor(url?: string) {
+  private readonly compact: boolean
+  constructor(url?: string, compact = false) {
+    this.compact = compact
     this.client = createPublicClient({
       chain: robinhood,
       cacheTime: 0,
       batch: { multicall: { batchSize: 4096, wait: 4 } },
       transport: http(url, {
-        timeout: 20000,
-        retryCount: 4,
-        retryDelay: 1200,
+        timeout: compact ? 8500 : 20000,
+        retryCount: compact ? 1 : 4,
+        retryDelay: compact ? 600 : 1200,
         batch: { batchSize: 40, wait: 8 },
+        ...(compact
+          ? ({ fetchOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } } as const)
+          : {}),
       }),
     })
   }
@@ -164,7 +169,7 @@ export class Reader {
       this.known.set(id, pool)
       return pool
     }
-    const pools = await groups(ids, 32, load)
+    const pools = await groups(ids, this.compact ? 80 : 32, load)
     return pools.filter((p): p is Pool => !!p)
   }
 
@@ -246,36 +251,62 @@ export class Reader {
 
     const slot = (id: Hex) =>
       this.client.readContract({ address: view, abi, blockNumber, functionName: 'getSlot0', args: [id] })
-    const [price] = await slot(reference)
-    const eth = price > 0n ? (Number(price) / 2 ** 96) ** 2 * 1e12 : null
     const cuts = new Map<Hex, number>()
-    await groups(
-      pools.filter((p) => candidates.has(p.id)),
-      48,
-      async (p) => {
-        const packed =
-          p.version === 4
-            ? (await slot(p.id))[2]
-            : (
-                await this.client.readContract({
-                  address: p.id,
-                  abi,
-                  blockNumber,
-                  functionName: 'slot0',
-                })
-              )[5]
-        cuts.set(p.id, packed)
-      },
-    )
+    // Batch the quote with directional fee settings at the same block.
+    const [[price]] = await Promise.all([
+      slot(reference),
+      groups(
+        pools.filter((p) => candidates.has(p.id)),
+        this.compact ? 80 : 48,
+        async (p) => {
+          const packed =
+            p.version === 4
+              ? (await slot(p.id))[2]
+              : (
+                  await this.client.readContract({
+                    address: p.id,
+                    abi,
+                    blockNumber,
+                    functionName: 'slot0',
+                  })
+                )[5]
+          cuts.set(p.id, packed)
+        },
+      ),
+    ])
+    const eth = price > 0n ? (Number(price) / 2 ** 96) ** 2 * 1e12 : null
 
     const blocks = new Map<number, Hex>()
-    for (const log of valid) blocks.set(Number(log.blockNumber), log.blockHash!)
     const times = new Map<number, number>()
-    await groups([...blocks.keys()], 32, async (n) => {
-      const b = await this.header(n)
-      if (b.hash !== blocks.get(n)) throw new Reorg()
-      times.set(n, b.time)
-    })
+    if (this.compact) {
+      times.set(from, first.time)
+      times.set(to, end.time)
+    }
+    for (const log of valid) {
+      const n = Number(log.blockNumber)
+      blocks.set(n, log.blockHash!)
+      // The public endpoint includes blockTimestamp. Older RPCs need a header lookup.
+      const raw = (log as RpcLog & { blockTimestamp?: Hex }).blockTimestamp
+      if (!this.compact || !raw) continue
+      const t = Number(raw)
+      if (
+        !Number.isSafeInteger(t) ||
+        t < first.time ||
+        t > end.time ||
+        (times.has(n) && times.get(n) !== t)
+      )
+        throw new Reorg()
+      times.set(n, t)
+    }
+    await groups(
+      [...blocks.keys()].filter((n) => !times.has(n)),
+      32,
+      async (n) => {
+        const b = await this.header(n)
+        if (b.hash !== blocks.get(n)) throw new Reorg()
+        times.set(n, b.time)
+      },
+    )
     const swaps: Swap[] = []
     const seen = new Map<string, Hex>()
     for (const log of valid) {
@@ -306,6 +337,7 @@ export class Reader {
       })
     }
     swaps.sort((a, b) => a.block - b.block || a.log - b.log)
+    if (this.compact && swaps.some((s, i) => i > 0 && s.time < swaps[i - 1]!.time)) throw new Reorg()
     if ((await this.header(to)).hash !== end.hash) throw new Reorg()
     return {
       from,

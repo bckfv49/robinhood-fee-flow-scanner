@@ -137,3 +137,31 @@ test('screen links round trip and ignore invalid values', () => {
     { view: defaultView(), seconds: 300, metric: 0 },
   )
 })
+
+test('a short live window retains individual seconds when an hour is selected', () => {
+  const recent = {
+    ...page,
+    start: 100,
+    end: 110,
+    swaps: [100, 103, 110].map((time) => ({ ...swap, time })),
+  }
+  const d = summary([recent], 3600, true)
+  assert.equal(d.bucketSeconds, 1)
+  assert.deepEqual(
+    d.rows[0]!.series.map((b) => b[0]),
+    [49, 52, 59],
+  )
+  assert.equal(d.rows[0]!.swaps, 3)
+  for (const window of windows) {
+    const r = summary(pages, window, true)
+    for (const row of r.rows) {
+      const counts = new Map(row.series.map((b) => [b[0], b[3]]))
+      for (const s of evidence(pages, row.id, window, r.end, r.block)) {
+        const index = 59 - Math.floor((r.end - s.time) / r.bucketSeconds)
+        assert.ok(index >= 0 && index < 60)
+        counts.set(index, counts.get(index)! - 1)
+      }
+      assert.ok([...counts.values()].every((n) => n === 0))
+    }
+  }
+})

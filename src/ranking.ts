@@ -1,6 +1,11 @@
 import { bucketCount, type Page, type Row, type Hex, type Swap } from './model.ts'
 
-export function rank(pages: Page[], seconds: number, end = pages.at(-1)?.end ?? 0) {
+export function rank(
+  pages: Page[],
+  seconds: number,
+  end = pages.at(-1)?.end ?? 0,
+  bucketSeconds = seconds / bucketCount,
+) {
   const begin = end - seconds
   const rows = new Map<Hex, Row>()
   // A routed transaction may visit a pool several times. Count its combined contribution.
@@ -48,7 +53,7 @@ export function rank(pages: Page[], seconds: number, end = pages.at(-1)?.end ?? 
       row.depth = s.depth
       row.last = s.time
       row.lastFee = s.fee
-      const i = Math.floor(((s.time - begin - 1) * bucketCount) / seconds)
+      const i = bucketCount - 1 - Math.floor((end - s.time) / bucketSeconds)
       let bucket = row.series.at(-1)
       if (!bucket || bucket[0] !== i) {
         bucket = [i, 0, 0, 0, 0]
@@ -85,10 +90,15 @@ export function evidence(
   }
   return events.reverse()
 }
-export function summary(pages: Page[], seconds: number) {
+export function summary(pages: Page[], seconds: number, fitHistory = false) {
   const latest = pages.at(-1)
   const relevant = pages.filter((p) => p.end > (latest?.end ?? 0) - seconds)
-  const rows = rank(relevant, seconds)
+  const start = Math.max(relevant[0]?.start ?? 0, (latest?.end ?? 0) - seconds + 1)
+  // Browser history grows from a few seconds. Keep buckets anchored at the report's right edge.
+  const bucketSeconds = fitHistory
+    ? Math.max(1, Math.ceil(((latest?.end ?? 0) - start + 1) / bucketCount))
+    : seconds / bucketCount
+  const rows = rank(relevant, seconds, latest?.end, bucketSeconds)
   const previousEnd = (latest?.end ?? 0) - seconds
   const previousStart = previousEnd - seconds + 1
   // The first second may begin midway through a block batch. Require earlier history.
@@ -106,7 +116,8 @@ export function summary(pages: Page[], seconds: number) {
   return {
     seconds,
     rows,
-    start: Math.max(relevant[0]?.start ?? 0, (latest?.end ?? 0) - seconds + 1),
+    start,
+    bucketSeconds,
     end: latest?.end ?? 0,
     block: latest?.to ?? 0,
     blockHash: latest?.hash ?? null,

@@ -89,7 +89,7 @@ function share(options: { pool?: string; comparison?: boolean; axis?: number } =
   }
   const base =
     location.protocol === 'file:'
-      ? 'https://bckfv49.github.io/robinhood-fee-flow-scanner/'
+      ? 'https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html'
       : location.origin + location.pathname
   void copy(base + '#' + p, 'Link copied')
 }
@@ -176,6 +176,39 @@ function header(d: Report) {
           : full
             ? 'Full recording · ' + clock(d.start) + '–' + clock(d.end) + ' UTC'
             : ''
+  if (d.webRpc) {
+    if (d.mode === 'stale') {
+      note.textContent = navigator.onLine
+        ? d.end
+          ? 'Connection interrupted. Showing the last indexed block. Retrying automatically.'
+          : 'Public RPC unavailable. Retrying automatically.'
+        : 'Offline. Updates resume when you reconnect.'
+    } else if (!d.end) {
+      note.textContent = 'Connecting to Robinhood Chain and checking recent swaps…'
+    } else if (d.mode === 'syncing') {
+      note.textContent = 'Catching up with the current block. Figures reflect the time shown above.'
+    } else if (activeDuration(d) < d.seconds) {
+      note.textContent =
+        'Collecting history · ' +
+        integer(activeDuration(d)) +
+        ' of ' +
+        integer(d.seconds) +
+        ' seconds indexed'
+    }
+    if (d.mode !== 'live') {
+      const snapshot = document.createElement('a')
+      snapshot.className = 'link'
+      snapshot.href = './snapshot.html'
+      snapshot.textContent = 'Explore a recording'
+      note.append(' ', snapshot)
+    }
+  } else if (d.mode === 'replay' && location.pathname.endsWith('/snapshot.html')) {
+    const live = document.createElement('a')
+    live.className = 'link'
+    live.href = './'
+    live.textContent = 'Open live scanner'
+    note.append(full ? ' · ' : 'Recorded mainnet swaps · ', live)
+  }
   note.hidden = !note.textContent
   choose('version', view.version)
   choose('window', d.seconds)
@@ -249,8 +282,8 @@ function render() {
 }
 function interval(index: number) {
   const d = data!
-  const step = d.seconds / bucketCount,
-    end = d.end - d.seconds + (index + 1) * step
+  const step = d.bucketSeconds,
+    end = d.end - (bucketCount - 1 - index) * step
   const entries = visible
     .map((r) => ({ r, bin: r.series.find((b) => b[0] === index) }))
     .filter((x) => x.bin && (metric === 2 || x.r.lp !== null))
@@ -414,7 +447,8 @@ function source() {
   open(
     'Robinhood Chain',
     `<p>Uniswap v3 and v4 · Mainnet · Chain ID 4663</p>
-    ${line('Source', d.mode === 'replay' ? 'Recorded swaps' : 'JSON-RPC')}
+    ${line('Source', d.mode === 'replay' ? 'Recorded swaps' : d.webRpc ? 'Public RPC · ' + d.webRpc : 'JSON-RPC')}
+    ${d.webRpc ? '<p>This tab reads verified pool contracts and recent swaps directly from public RPC endpoints. It checks for new data about every 12 seconds, 32 blocks behind the chain tip. Updates pause in background tabs. A new tab starts with a short history.</p><p><a class="link" href="./snapshot.html">Explore a recording</a></p>' : ''}
     ${
       d.block
         ? line('Through', date(d.end) + ' · ' + clock(d.end) + ' UTC') +
@@ -559,9 +593,17 @@ new ResizeObserver(() => {
   }
 }).observe($('#chart'))
 dialog.addEventListener('close', () => {
-  if (seconds !== data?.seconds) void refresh()
+  if (seconds !== data?.seconds || data?.webRpc) void refresh()
+})
+window.addEventListener('feedchange', () => {
+  if (!document.hidden && !dialog.open) void refresh()
 })
 void refresh()
 window.setInterval(() => {
-  if (!document.hidden && !dialog.open && (data?.mode !== 'replay' || disconnected)) void refresh()
+  if (document.hidden || dialog.open) return
+  if (data?.webRpc) {
+    if (data.mode === 'live' && Date.now() / 1000 - data.end > 45) void refresh()
+    return
+  }
+  if (data?.mode !== 'replay' || disconnected) void refresh()
 }, 8000)

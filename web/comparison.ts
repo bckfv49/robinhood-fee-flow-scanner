@@ -28,7 +28,7 @@ function chart(rows: Row[], d: Report, m: Metric) {
     return bins.map((b) => (sum += b))
   })
   const max = Math.max(0, ...amount.map((a) => a?.at(-1) ?? 0))
-  const first = Math.max(0, Math.floor(((d.start - (d.end - d.seconds) - 1) * bucketCount) / d.seconds))
+  const first = Math.max(0, bucketCount - Math.ceil((d.end - d.start + 1) / d.bucketSeconds))
   const total = bucketCount - first
   const lines = amount
     .map((values, i) => {

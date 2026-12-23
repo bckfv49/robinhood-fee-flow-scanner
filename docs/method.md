@@ -4,7 +4,7 @@ A $200 fee can mean very different things in a thin market and a deep one. The s
 
 ## Inputs
 
-The [Robinhood Chain RPC](https://docs.robinhood.com/chain/connecting/) must return chain ID 4663. The scanner reads logs in consecutive batches and checks the parent hash at the boundary. It reads timestamps from block headers and checks the batch end again before publishing it. A changed hash triggers a fresh rolling window. Confirmations reduce exposure to reorgs but cannot guarantee L1 finality.
+The [Robinhood Chain RPC](https://docs.robinhood.com/chain/connecting/) must return chain ID 4663. The scanner reads logs in consecutive batches and checks the parent hash at the boundary. The server reads timestamps from block headers. On GitHub Pages, the browser checks RPC log timestamps against the batch bounds, checks that logs from the same block agree and looks up missing timestamps by block hash and height. Both modes check the batch end again before publishing it. A changed hash triggers a fresh rolling window. Confirmations reduce exposure to reorgs but cannot guarantee L1 finality.
 
 | Contract | Address | Check |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ A pool with any unquoted swaps has null fee and volume totals for that window. T
 
 ## Reproducing a row
 
-The report includes swaps in `(end − seconds, end]`, using Unix seconds. The chart divides the requested duration into 60 buckets and clips the visible range to available history. Each sparse bucket contains its zero-based index, LP fees in USD, volume in USD, swap count and yield in basis points. For a pinned view, send the same pool ID, window, `end`, `block` and `hash` (the report’s `blockHash`) to `/api/swaps`. Pinning the block excludes later blocks in the same second. If the batch expires or its hash changes, refresh the report after HTTP 409. Add the per-event `bps` fields to reproduce the score. Use the transaction hash and log number to locate a swap in Blockscout.
+The report includes swaps in `(end − seconds, end]`, using Unix seconds. The server divides the requested duration into 60 buckets and clips the visible range to available history. During browser startup, the chart adapts to the available seconds. The last bucket ends at the report time. For index `i`, the inclusive bucket end is `end − (59 − i) × bucketSeconds`. Each sparse bucket contains its zero-based index, LP fees in USD, volume in USD, swap count and yield in basis points. For a pinned view, send the same pool ID, window, `end`, `block` and `hash` (the report’s `blockHash`) to `/api/swaps`. Pinning the block excludes later blocks in the same second. If the batch expires or its hash changes, refresh the report after HTTP 409. Add the per-event `bps` fields to reproduce the score. Use the transaction hash and log number to locate a swap in Blockscout.
 
 The included recording has two direct USDG inputs checked by `npm run verify:chain`.
 
