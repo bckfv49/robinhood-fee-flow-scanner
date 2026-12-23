@@ -1,0 +1,51 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      timescale:
+        image: timescale/timescaledb:2.22.1-pg17
+        env:
+          POSTGRES_PASSWORD: local_test
+          POSTGRES_DB: flow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d flow_test"
+          --health-interval 5s --health-timeout 4s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 4s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: node tests/storage.ts
+        env:
+          TEST_DATABASE_URL: postgres://postgres:local_test@127.0.0.1:5432/flow_test
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+      - run: npx playwright install --with-deps chromium
+      - run: npm run standalone
+      - run: npm run test:ui
+        env:
+          STANDALONE: dist/fee-flow.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fee-flow
+          path: dist/fee-flow.html
+          if-no-files-found: error

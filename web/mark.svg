@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 120" fill="#ffda3b">
+  <title>Fee Flow</title>
+  <path id="wing" d="M0 5 29 15 55 65 15 38 7 22 28 34 4 15Z
+    M13 46 49 69 31 73 18 63 32 64Z"/>
+  <use href="#wing" transform="translate(128) scale(-1 1)"/>
+  <path d="M38 5 55 16 60 26H68L73 16 90 5 78 21 75 31 83 39 64 63 45 39 53 31 50 21Z"/>
+  <path fill="#101112" d="m48 36 13 5 1 8-10-6zm32 0-13 5-1 8 10-6z"/>
+  <path d="m38 80 17-8 9 6 9-6 17 8-26 13zm10 12 16 8 16-8-16 26z"/>
+</svg>

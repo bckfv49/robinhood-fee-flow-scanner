@@ -1,0 +1,40 @@
+{
+  "name": "robinhood-fee-flow-scanner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Uniswap v3 and v4 fee density on Robinhood Chain",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "standalone": "node scripts/standalone.ts",
+    "start": "node scripts/build.ts && node --env-file-if-exists=.env src/server.ts",
+    "replay": "node scripts/build.ts && node src/server.ts --replay",
+    "capture": "node --env-file-if-exists=.env scripts/record.ts",
+    "capture:archive": "node --env-file-if-exists=.env scripts/capture.ts",
+    "verify:chain": "node --env-file-if-exists=.env scripts/verify.ts",
+    "test:storage": "node tests/storage.ts",
+    "format": "prettier --write src web scripts tests",
+    "check": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "test:ui": "node scripts/build.ts && node tests/browser.ts"
+  },
+  "dependencies": {
+    "postgres": "3.4.11",
+    "redis": "5.12.5",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@fontsource-variable/geist": "5.3.1",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "lucide": "1.96.0",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  }
+}

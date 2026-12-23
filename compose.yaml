@@ -1,0 +1,53 @@
+services:
+  scanner:
+    build: .
+    ports:
+      - "127.0.0.1:4663:4663"
+    environment:
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://flow:${FLOW_PASSWORD:?Set FLOW_PASSWORD in .env}@db:5432/flow
+      REDIS_URL: redis://cache:6379
+      RPC_URL: ${RPC_URL:-https://rpc.mainnet.chain.robinhood.com}
+      START_BLOCKS: ${START_BLOCKS:-420}
+      CONFIRMATIONS: ${CONFIRMATIONS:-32}
+      ALERT_SECONDS: ${ALERT_SECONDS:-300}
+      ALERT_SWAPS: ${ALERT_SWAPS:-5}
+      ALERT_NEW_ONLY: ${ALERT_NEW_ONLY:-true}
+      ALERT_DEPTH: ${ALERT_DEPTH:-1000}
+      ALERT_BPS: ${ALERT_BPS:-5}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    restart: unless-stopped
+  db:
+    image: timescale/timescaledb:2.22.1-pg17
+    environment:
+      POSTGRES_DB: flow
+      POSTGRES_USER: flow
+      POSTGRES_PASSWORD: ${FLOW_PASSWORD:?Set FLOW_PASSWORD in .env}
+    volumes:
+      - timeseries:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "flow", "-d", "flow"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+  cache:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - alerts:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+volumes:
+  timeseries:
+  alerts:
