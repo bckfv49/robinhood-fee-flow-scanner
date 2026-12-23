@@ -1,5 +1,6 @@
 import { Reader, Reorg } from '../src/chain.ts'
-import { historySeconds, type Report, type Page } from '../src/model.ts'
+import { defaultRule, historySeconds, type Report, type Page } from '../src/model.ts'
+import { contiguous, type HistoryStore } from './history.ts'
 import { summary, evidence } from '../src/ranking.ts'
 
 export const confirmations = 32
@@ -9,8 +10,21 @@ export const endpoints = [
   'https://rpc.mainnet.chain.robinhood.com',
 ] as const
 const providers = ['Pinax', 'Robinhood']
-type Chain = Pick<Reader, 'connect' | 'height' | 'header' | 'scan'>
+type Chain = Pick<Reader, 'connect' | 'height' | 'header' | 'scan'> & Partial<Pick<Reader, 'remember'>>
 
+async function withTimeout<T>(request: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('Storage timed out')), 2000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 // One contiguous history per tab. Never stitch data across an outage or a fork.
 export class BrowserFeed {
   private pages: Page[] = []
@@ -23,7 +37,14 @@ export class BrowserFeed {
   private lastSource = 0
   private inFlight: Promise<number> | undefined
 
-  constructor(makeReader: (endpoint: string) => Chain = (url) => new Reader(url, true)) {
+  private storage?: HistoryStore
+  private reports = new Map<number, ReturnType<typeof summary>>()
+
+  constructor(
+    makeReader: (endpoint: string) => Chain = (url) => new Reader(url, true),
+    storage?: HistoryStore,
+  ) {
+    this.storage = storage
     this.makeReader = makeReader
     this.reader = makeReader(endpoints[0])
   }
@@ -36,6 +57,47 @@ export class BrowserFeed {
     return this.inFlight
   }
 
+  private async restore(tip: number, reader: Chain) {
+    if (!this.storage) return false
+    const previous = this.pages.at(-1),
+      after = previous?.to ?? 0
+    let restored: Page[]
+    try {
+      const cached = await withTimeout(this.storage.load(after))
+      restored = contiguous(cached, after, tip, Math.floor(Date.now() / 1000))
+      if (previous && restored.length) {
+        const first = restored[0]!
+        if (
+          first.from !== after + 1 ||
+          first.start < previous.end ||
+          cached.find((b) => b.page.to === first.to)?.parent !== previous.hash
+        )
+          return false
+      }
+    } catch {
+      // A blocked or full browser store should never stop the live session.
+      this.storage = undefined
+      return false
+    }
+    const last = restored.at(-1)
+    if (!last) return false
+    // Recheck the stored tip on the active provider before showing any cached rows.
+    const head = await reader.header(last.to)
+    if (head.hash !== last.hash || head.time !== last.end) return false
+    reader.remember?.(restored)
+    this.pages.push(...restored)
+    this.trim()
+    this.failures = 0
+    this.lastSource = this.provider
+    return tip === last.to || (tip - last.to < 96 && Date.now() - last.end * 1000 < 15000)
+  }
+
+  private trim() {
+    const latest = this.pages.at(-1)!
+    while (this.pages[0]!.end < latest.end - historySeconds) this.pages.shift()
+    this.reports.clear()
+  }
+
   private async read() {
     const started = Date.now()
     const reader = this.reader
@@ -44,6 +106,11 @@ export class BrowserFeed {
       if (!Number.isSafeInteger(head) || head <= confirmations) throw Error('Missing chain tip')
       this.ready = true
       const height = head - confirmations
+      if (await this.restore(height, reader)) {
+        // Count time already spent since the shared scan, allowing for the confirmation lag.
+        const age = Math.max(0, Date.now() - this.pages.at(-1)!.end * 1000 - 3500)
+        return Math.max(1500, interval - age)
+      }
       const previous = this.pages.at(-1)
       if (previous && height <= previous.to) {
         if (height === previous.to) {
@@ -59,7 +126,16 @@ export class BrowserFeed {
       if (resume && next.start < previous.end) throw new Reorg()
       if (!resume) this.pages = []
       this.pages.push(next)
-      while (this.pages[0]!.end < next.end - historySeconds) this.pages.shift()
+      this.trim()
+      if (this.storage) {
+        try {
+          await withTimeout(
+            this.storage.save({ page: next, parent: resume ? previous.hash : undefined }),
+          )
+        } catch {
+          this.storage = undefined
+        }
+      }
       this.failures = 0
       this.lastSource = this.provider
       this.size = Math.min(360, this.size + 48)
@@ -68,6 +144,7 @@ export class BrowserFeed {
       this.ready = false
       if (error instanceof Reorg) {
         this.pages = []
+        this.reports.clear()
         this.reader = this.makeReader(endpoints[this.provider]!)
         this.size = 96
         this.failures = 0
@@ -84,13 +161,18 @@ export class BrowserFeed {
   report(seconds: number, online: boolean, now = Math.floor(Date.now() / 1000)): Report {
     const head = this.pages.at(-1)
     const outdated = head && (now - head.end > 45 || head.end - now > 45)
+    let data = this.reports.get(seconds)
+    if (!data) {
+      data = summary(this.pages, seconds, true)
+      this.reports.set(seconds, data)
+    }
     return {
-      ...summary(this.pages, seconds, true),
+      ...data,
       mode: !online || this.failures ? 'stale' : !head || outdated ? 'syncing' : 'live',
       webRpc: providers[head ? this.lastSource : this.provider]!,
       telegram: false,
       hits: [],
-      rule: { minBps: 5, minDepth: 1000, minSwaps: 5, window: 300, newOnly: true },
+      rule: { ...defaultRule },
     }
   }
   swaps(id: string, d: Report) {

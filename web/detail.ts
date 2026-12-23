@@ -1,5 +1,4 @@
 import {
-  bucketCount,
   dynamic,
   explorer,
   name,
@@ -29,6 +28,7 @@ import {
   period,
   activeDuration,
 } from './format.ts'
+import { timeRange } from './market.ts'
 import { swaps } from './source.ts'
 
 export function address(label: string, id: string, pool = false) {
@@ -48,12 +48,30 @@ function tradeList(container: HTMLElement, trades: Swap[], r: Row, d: Report) {
     <div class="trade-count"><span id="trade-count" aria-live="polite"></span><button id="export-swaps">${icon('download')}CSV</button></div>
     <div id="trade-list"></div>`
   const list = $('#trade-list')
+  const topButton = $<HTMLButtonElement>('#top-only')
+  let topOnly = false
+  if (topButton) {
+    topButton.disabled = !trades.some((s) => s.hash === r.largestTx)
+    if (topButton.disabled) {
+      topButton.textContent = 'Outside interval'
+      topButton.title = 'The top transaction is outside this interval'
+    }
+    topButton.onclick = () => {
+      topOnly = !topOnly
+      topButton.setAttribute('aria-pressed', String(topOnly))
+      topButton.textContent = topOnly ? 'Clear top tx' : 'Inspect top tx'
+      redraw()
+    }
+  }
   const redraw = () => {
     const side = $<HTMLSelectElement>('#side').value
     const order = $<HTMLSelectElement>('#trade-sort').value
     const min = Math.max(0, Number($<HTMLInputElement>('#minimum').value))
     const result = trades.filter(
-      (s) => (!side || s.input === Number(side)) && (!min || (s.volume !== null && s.volume >= min)),
+      (s) =>
+        (!topOnly || s.hash === r.largestTx) &&
+        (!side || s.input === Number(side)) &&
+        (!min || (s.volume !== null && s.volume >= min)),
     )
     if (order === 'volume') result.sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1))
     if (order === 'yield') result.sort((a, b) => b.bps - a.bps)
@@ -145,9 +163,7 @@ export async function inspect(
     back?: () => void
   },
 ) {
-  const step = d.bucketSeconds
-  const to = bin === undefined ? d.end : d.end - (bucketCount - 1 - bin) * step
-  const from = bin === undefined ? d.start : Math.max(d.start, to - step + 1)
+  const { start: from, end: to } = bin === undefined ? d : timeRange(d, bin)
   const [a, b] = r.assets
   const share =
     r.concentration === null
@@ -164,19 +180,22 @@ export async function inspect(
       <button id="detail-compare">${icon('compare')}Compare</button>
       <button id="detail-share">${icon('share')}Share</button>
     </div>
-    <p>Full window · ${period(activeDuration(d))} ending ${clock(d.end)} UTC</p>
+    <div class="scope">Pool totals · ${period(activeDuration(d))} ending ${clock(d.end)} UTC</div>
     <div class="pool-stats">
       <div>Fee yield<strong>${basis(r.bps)} bp</strong></div>
       <div>LP fees<strong>${precise(r.lp)}</strong></div>
+      <div>Volume<strong>${money(r.volume)}</strong></div>
+      <div>Active depth<strong>${money(r.depth)}</strong></div>
     </div>
-    ${line('vs. prior ' + period(d.seconds), previous)}
-    ${line('Active depth', money(r.depth))}${line('Swap volume', money(r.volume))}
-    ${line('Last swap fee', percent(r.lastFee) + (r.fee === dynamic ? ' · dynamic' : ''))}
-    ${line('Transactions', integer(r.transactions))}
-    ${line('Top tx share of yield', share)}
-    ${r.largestTx ? line('Yield without top tx', basis(Math.max(0, r.bps - r.largestBps)) + ' bp') : ''}
+    <div class="tx-impact">
+      ${line('Top tx share of yield', share)}
+      ${r.largestTx ? '<div class="tx-rest"><span>' + basis(Math.max(0, r.bps - r.largestBps)) + ' bp without it</span><button aria-pressed="false" id="top-only" disabled>Inspect top tx</button></div>' : ''}
+    </div>
     ${r.hook && r.hook !== native ? '<p>Hook enabled. Only the core swap fee is included.</p>' : ''}
-    <details class="contracts"><summary>Contracts</summary>
+    <details class="contracts"><summary>Pool metrics &amp; contracts</summary>
+      ${line('vs. prior ' + period(d.seconds), previous)}
+      ${line('Last swap fee', percent(r.lastFee) + (r.fee === dynamic ? ' · dynamic' : ''))}
+      ${line('Transactions', integer(r.transactions))}
       ${address(r.version === 4 ? 'Pool ID' : 'Pool', r.id, r.version === 4)}
       ${[a, b].map((asset) => (asset.address === native ? line('ETH', 'Native') : address(asset.symbol, asset.address))).join('')}
       ${r.hook && r.hook !== native ? address('Hook', r.hook) : ''}

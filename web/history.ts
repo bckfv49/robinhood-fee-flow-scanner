@@ -1,0 +1,154 @@
+import { historySeconds, type Hex, type Page } from '../src/model.ts'
+
+// Shared by tabs on this installation. Only public block data goes into this store.
+export interface Batch {
+  page: Page
+  parent?: Hex
+}
+export interface HistoryStore {
+  load(after: number): Promise<Batch[]>
+  save(batch: Batch): Promise<void>
+}
+
+const numeric = (v: number | null) => v === null || (Number.isFinite(v) && v >= 0)
+const address = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{40}$/.test(h)
+const hash = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h)
+
+function valid(p: Page) {
+  if (
+    !Number.isSafeInteger(p.from) ||
+    !Number.isSafeInteger(p.to) ||
+    p.from < 1 ||
+    p.to < p.from ||
+    !Number.isSafeInteger(p.start) ||
+    !Number.isSafeInteger(p.end) ||
+    p.start > p.end ||
+    p.start < 1 ||
+    !numeric(p.eth) ||
+    !Number.isSafeInteger(p.excluded) ||
+    !Number.isSafeInteger(p.unpriced) ||
+    !hash(p.hash)
+  )
+    return false
+  const ids = new Set<Hex>()
+  for (const pool of p.pools) {
+    if (
+      !(pool.version === 3 ? address(pool.id) : hash(pool.id)) ||
+      !Number.isSafeInteger(pool.fee) ||
+      (pool.created !== undefined && !Number.isSafeInteger(pool.created)) ||
+      ![3, 4].includes(pool.version) ||
+      pool.assets.length !== 2 ||
+      pool.assets.some(
+        (a) =>
+          !address(a.address) ||
+          typeof a.symbol !== 'string' ||
+          !/^(?:[a-zA-Z0-9._$+-]{1,16}|0x[0-9a-f]{4}…[0-9a-f]{4})$/.test(a.symbol),
+      ) ||
+      (pool.hook !== undefined && !address(pool.hook))
+    )
+      return false
+    ids.add(pool.id)
+  }
+  return p.swaps.every((s, i) => {
+    const prev = p.swaps[i - 1]
+    if (
+      prev &&
+      (prev.time > s.time || prev.block > s.block || (prev.block === s.block && prev.log >= s.log))
+    )
+      return false
+    return (
+      ids.has(s.pool) &&
+      hash(s.hash) &&
+      Number.isSafeInteger(s.log) &&
+      Number.isSafeInteger(s.time) &&
+      s.time >= p.start &&
+      s.time <= p.end &&
+      Number.isSafeInteger(s.block) &&
+      s.block >= p.from &&
+      s.block <= p.to &&
+      (s.input === 0 || s.input === 1) &&
+      numeric(s.lp) &&
+      numeric(s.depth) &&
+      numeric(s.volume) &&
+      Number.isFinite(s.bps) &&
+      s.bps >= 0 &&
+      Number.isFinite(s.fee) &&
+      Number.isFinite(s.protocol)
+    )
+  })
+}
+
+// Walk backward from the newest head. An older tab may have used different batch boundaries.
+export function contiguous(batches: Batch[], after: number, tip: number, now: number) {
+  if (!batches.length) return []
+  const byEnd = new Map(batches.map((b) => [b.page.to, b]))
+  let last: Batch | undefined = batches.at(-1)
+  if (
+    !last ||
+    last.page.to > tip ||
+    last.page.to <= after ||
+    tip - last.page.to > 1800 ||
+    last.page.end < now - 180 ||
+    last.page.end > now + 45
+  )
+    return []
+  const result: Page[] = []
+  while (last) {
+    const p: Page = last.page
+    if (p.from <= after || p.end < now - historySeconds || !valid(p)) break
+    result.push(p)
+    const prev: Batch | undefined = byEnd.get(p.from - 1)
+    if (!prev || last.parent !== prev.page.hash || prev.page.end > p.start) break
+    last = prev
+  }
+  return result.reverse()
+}
+
+export function browserHistory(name: string): HistoryStore {
+  let pending: Promise<IDBDatabase> | undefined
+  function open() {
+    if (!pending)
+      pending = new Promise((resolve, reject) => {
+        const req = indexedDB.open(name, 1)
+        req.onupgradeneeded = () => {
+          const store = req.result.createObjectStore('blocks', { keyPath: 'page.to' })
+          store.createIndex('end', 'page.end')
+        }
+        req.onerror = req.onblocked = () => reject(Error('Storage unavailable'))
+        req.onsuccess = () => {
+          req.result.onversionchange = () => req.result.close()
+          resolve(req.result)
+        }
+      })
+    return pending
+  }
+  return {
+    async load(after) {
+      const connection = await open()
+      return new Promise((resolve, reject) => {
+        const store = connection.transaction('blocks').objectStore('blocks')
+        const req = store.getAll(IDBKeyRange.lowerBound(after, true))
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+    },
+    async save(batch) {
+      const connection = await open()
+      return new Promise((resolve, reject) => {
+        const tx = connection.transaction('blocks', 'readwrite')
+        const store = tx.objectStore('blocks')
+        tx.oncomplete = () => resolve()
+        tx.onabort = () => reject(tx.error)
+        store.put(batch)
+        const cursor = store
+          .index('end')
+          .openKeyCursor(IDBKeyRange.upperBound(batch.page.end - historySeconds, true))
+        cursor.onsuccess = () => {
+          if (!cursor.result) return
+          store.delete(cursor.result.primaryKey)
+          cursor.result.continue()
+        }
+      })
+    },
+  }
+}

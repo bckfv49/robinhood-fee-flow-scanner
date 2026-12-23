@@ -6,6 +6,8 @@ A $200 fee can mean very different things in a thin market and a deep one. The s
 
 The [Robinhood Chain RPC](https://docs.robinhood.com/chain/connecting/) must return chain ID 4663. The scanner reads logs in consecutive batches and checks the parent hash at the boundary. The server reads timestamps from block headers. On GitHub Pages, the browser checks RPC log timestamps against the batch bounds, checks that logs from the same block agree and looks up missing timestamps by block hash and height. Both modes check the batch end again before publishing it. A changed hash triggers a fresh rolling window. Confirmations reduce exposure to reorgs but cannot guarantee L1 finality.
 
+The Pages scanner saves batches of public data in IndexedDB and prunes old batches on each write. To restore a window it follows parent hashes and block numbers backward from the newest stored batch. It rejects a tip more than 180 seconds or 1,800 blocks behind and checks the stored tip’s hash and timestamp against the current provider. This checks continuity without downloading every log again. Clearing site data removes the cache, watchlist and saved screens.
+
 | Contract | Address | Check |
 | --- | --- | --- |
 | [v3 factory](https://github.com/Uniswap/sdks/blob/main/sdks/sdk-core/src/addresses.ts) | `0x1f7d7550b1b028f7571e69a784071f0205fd2efa` | Compare the emitter to `getPool(token0, token1, fee)` |

@@ -1,4 +1,4 @@
-import { summary, evidence } from '../src/ranking.ts'
+import { replay, evidence } from '../src/ranking.ts'
 import type { Page, Report } from '../src/model.ts'
 
 async function load(): Promise<Page[]> {
@@ -10,13 +10,7 @@ async function load(): Promise<Page[]> {
 const snapshot = load()
 
 export async function pools(seconds: number): Promise<Report> {
-  return {
-    ...summary(await snapshot, seconds),
-    mode: 'replay',
-    rule: { minBps: 5, minDepth: 1000, minSwaps: 5, window: 300, newOnly: true },
-    telegram: false,
-    hits: [],
-  }
+  return replay(await snapshot, seconds)
 }
 export async function swaps(id: string, { seconds, end, block }: Report) {
   return evidence(await snapshot, id, seconds, end, block)

@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { mkdir, copyFile } from 'node:fs/promises'
+import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
 await Promise.all([
   build({
@@ -11,7 +11,13 @@ await Promise.all([
     external: ['/geist.woff2'],
     legalComments: 'inline',
   }),
-  copyFile('web/index.html', 'dist/index.html'),
+  writeFile(
+    'dist/index.html',
+    (await readFile('web/index.html', 'utf8')).replace(
+      'src="/mark.svg"',
+      'src="data:image/svg+xml;base64,' + (await readFile('web/mark.svg')).toString('base64') + '"',
+    ),
+  ),
   copyFile('web/mark.svg', 'dist/mark.svg'),
   copyFile(
     'node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2',

@@ -2,21 +2,28 @@
 
 # Fee Flow
 
-**[Open the live scanner →](https://bckfv49.github.io/robinhood-fee-flow-scanner/)** · [Explore a recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html)
+**[Open the live scanner →](https://bckfv49.github.io/robinhood-fee-flow-scanner/)** · [Explore a recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) · [View a sample report](https://bckfv49.github.io/robinhood-fee-flow-scanner/report.html)
 
-Watch Uniswap activity on Robinhood Chain directly in your browser. No installation, account, API key or wallet required.
-
-Fee Flow ranks Uniswap v3 and v4 pools on Robinhood Chain by the estimated trading fees earned per unit of active liquidity. Pick a point on the chart, open a pool and follow the individual swaps to Blockscout.
+Find out which Uniswap pools earned the most fees relative to their active liquidity on Robinhood Chain. See whether one transaction drove a spike, compare up to three pools and follow the swaps to Blockscout. The scanner runs in your browser without an account, wallet or API key.
 
 [![Fee Flow showing a five-minute window of recorded Robinhood Chain swaps](docs/scanner.png)](https://bckfv49.github.io/robinhood-fee-flow-scanner/)
 
+## Try it in a minute
+
+1. [Open WETH / DELTA in the recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html#seconds=300&pool=0xd64fbda67e1015df43fa5e49f02ca844729e5f94). The pool leads the five-minute ranking at 130.58 bp.
+2. Choose **Inspect top tx**. One transaction accounts for 90.1% of the estimated fee yield. The other swaps contribute 12.86 bp. Open the timestamp to check the transaction on Blockscout.
+3. Close the pool and choose **Peak 5s** below the chart to find the pools that contributed the most fees during the busiest five seconds.
+4. Choose **Report** to save the selected rows as a standalone HTML file or print them to PDF. **Share** copies a link that opens the same filters.
+
+[Compare three pools](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html#seconds=300&compare=0xd64fbda67e1015df43fa5e49f02ca844729e5f94&compare=0x714442e9a611f8561a7df108d6d925132937cfb8&compare=0x31a89afd92f9397465649ad03226c52292fc1ae5) · [Open the fee map](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&layout=map) · [See broad activity](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&minSwaps=0&minTransactions=8&maxConcentration=40)
+
 ## Live on GitHub Pages
 
-Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. **Collecting history** shows the duration covered so far. The first few seconds of activity appear as soon as the first scan finishes.
+Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
-The browser reads public data from [Pinax](https://pinax.network/chain/robinhood) with the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/) as a backup. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically. Opening a pool holds the displayed report steady until you close it.
+The browser reads public data from [Pinax](https://pinax.network/chain/robinhood) with the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/) as a backup. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically. Choose **Pause** to hold the displayed block while the tab keeps scanning, then **Resume** to catch up. Changing the time window also resumes updates.
 
-Each tab keeps its own rolling history in memory. Loading the page again starts a fresh scan. Background tabs pause requests and resume when visible. After a long gap, the scanner starts a new window. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
+The browser stores about two hours of public blocks and swaps in IndexedDB as the scan progresses. On a reload or in a second tab it checks the latest saved block against the network and reuses the contiguous history. If storage is unavailable or the gap is too large, the scanner starts with recent blocks. Background tabs pause network requests. Reloading the scanner also restores the current search and filters for that tab. A shared link takes precedence. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
 
 ## Run locally
 
@@ -35,18 +42,14 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | --- | --- |
 | `npm start` | Index live swaps and serve the dashboard |
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
-| `npm run pages` | Build the public live scanner and a separate `snapshot.html` in `dist/pages/` |
+| `npm run pages` | Build the public live scanner plus `snapshot.html` and `report.html` in `dist/pages/` |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |
 | `npm run verify:chain` | Compare a recorded USDG swap from each protocol with its original transaction receipt |
 
 The recording in [data/mainnet.json.gz](data/mainnet.json.gz) covers blocks [145029011](https://robinhoodchain.blockscout.com/block/145029011) through [145037428](https://robinhoodchain.blockscout.com/block/145037428) on 23 December 2026, 17:13:59–17:29:10 UTC. It contains 8,055 swaps across 594 pools. The initial view shows the last five minutes and applies the filters below.
 
-## Try the scanner
-
-[Compare three pools](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html#seconds=300&compare=0xd64fbda67e1015df43fa5e49f02ca844729e5f94&compare=0x714442e9a611f8561a7df108d6d925132937cfb8&compare=0x31a89afd92f9397465649ad03226c52292fc1ae5) · [Open the fee map](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&layout=map) · [See broad activity](https://bckfv49.github.io/robinhood-fee-flow-scanner/#seconds=300&minSwaps=0&minTransactions=8&maxConcentration=40)
-
-In the recording’s final five minutes, WETH / DELTA ranks first at 130.58 bp. One transaction contributes 90.1% of that score. Subtract its contribution and the remaining swaps account for 12.86 bp. Open **Compare** to check how the picture changes across pools.
+## Screens and controls
 
 | Screen | Pools included |
 | --- | --- |
@@ -55,7 +58,7 @@ In the recording’s final five minutes, WETH / DELTA ranks first at 130.58 bp. 
 | New pools | Created in an indexed batch overlapping the selected window |
 | All pools | Every pool with a usable swap, including pools without dollar quotes |
 
-**Trace a spike** by clicking the chart or using the arrow keys and Enter. The line accumulates fees, volume or swaps. Bars show individual intervals. Open a pool to see its full-window statistics and the swaps from your selected interval. Filter the list by input token or minimum dollar value, sort by size or yield and follow a transaction to Blockscout.
+**Trace a spike** by clicking the chart or using the arrow keys and Enter. The line accumulates fees, volume or swaps. Bars show individual intervals. In the desktop table, **Activity** shows the distribution of fee yield over time, scaled to each pool’s own peak. Open a pool to see its full-window statistics and the swaps from your selected interval. Filter the list by input token or minimum dollar value, sort by size or yield and follow a transaction to Blockscout.
 
 **Compare up to three pools** on one time axis. Start with the two highest rows in the current sort order, or choose **Compare** in a pool’s details. Search across all observed pools, including other fee tiers and protocol versions. The comparison table includes the change from the previous window when the scanner has enough history.
 
@@ -65,7 +68,9 @@ In the recording’s final five minutes, WETH / DELTA ranks first at 130.58 bp. 
 
 **Share** copies a link to a screen, pool or comparison. The link can include the search text and selected pool IDs. It omits saved names and the rest of the watchlist. Live links use the latest window when opened. Links from the offline file point to the public recording.
 
-**Export CSV** downloads every matching pool in the current sort order, across all pages. The separate CSV in pool details exports all matching swaps, including those below **More swaps**. Pool exports include UTC boundaries, the final block and hash, contract addresses, unrounded estimates and source mode.
+**Report** captures all matching pools in the current order with the UTC range, final block hash, selected metric, quote coverage and transaction links. The HTML file contains no scripts and opens offline. A report created from Watchlist includes the matching saved pools. The [example report](https://bckfv49.github.io/robinhood-fee-flow-scanner/report.html) uses the recording.
+
+**CSV** downloads every matching pool in the current sort order, across all pages. The separate CSV in pool details exports all matching swaps, including those below **More swaps**. Pool exports include UTC boundaries, the final block and hash, contract addresses, unrounded estimates and source mode.
 
 ## What fee yield means
 
@@ -113,7 +118,7 @@ npm run test:pages
 npm run test:ui
 ```
 
-The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh and reconnection. It also checks that the recording runs without RPC requests.
+The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh, pause, verified history restoration and reconnection. It checks that the recording and sample report agree without RPC requests. The browser suite checks the exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 
 For the integration test use a disposable TimescaleDB database with a name ending in `_test` and a test Redis instance. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` and run `npm run test:storage`. The [workflow](.github/workflows/check.yml) creates both services for each run.
 

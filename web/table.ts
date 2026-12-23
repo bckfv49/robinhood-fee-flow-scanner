@@ -1,3 +1,4 @@
+import { activity } from './market.ts'
 import { dynamic, name, type Row, type Report } from '../src/model.ts'
 import {
   $,
@@ -29,7 +30,7 @@ export function renderRows(visible: Row[], view: View, pins: Set<string>, report
     )
     .join('')
   $('#head').innerHTML =
-    `<tr><th class="favorite"><span class="sr">Save</span></th><th>Pool</th><th class="tier">Swap fee</th>${head}<th class="go"></th></tr>`
+    `<tr><th class="favorite"><span class="sr">Save</span></th><th>Pool</th><th class="activity" title="Fee yield over time, scaled to each pool’s peak">Activity</th><th class="tier">Swap fee</th>${head}<th class="go"></th></tr>`
   const window = period(report.seconds)
   $('#rows').innerHTML = visible
     .slice(start, start + perPage)
@@ -43,6 +44,7 @@ export function renderRows(visible: Row[], view: View, pins: Set<string>, report
       return `<tr data-row="${r.id}">
       <td class="favorite"><button aria-label="${active ? 'Remove' : 'Save'} ${escape(name(r))}" data-pin="${r.id}" aria-pressed="${active}">${icon('star')}</button></td>
       <td><button class="pair" data-id="${r.id}">${pair(r)}${badge(r.version)}</button></td>
+      <td class="activity" title="Fee yield over time, scaled to this pool’s peak">${activity(r, report)}</td>
       <td class="tier" title="Latest swap fee">${percent(r.lastFee)}${r.fee === dynamic ? ' *' : ''}</td>
       <td class="volume">${money(r.volume)}</td><td class="depth">${money(r.depth)}</td>
       <td class="swaps">${integer(r.swaps)}</td><td class="lp">${money(r.lp)}</td>

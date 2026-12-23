@@ -1,7 +1,9 @@
 import type { Report } from '../src/model.ts'
-import { BrowserFeed } from './feed.ts'
+import { interval, BrowserFeed } from './feed.ts'
+import { browserHistory } from './history.ts'
 
-const feed = new BrowserFeed()
+const scope = 'fee-flow:4663:v1:' + location.pathname
+const feed = new BrowserFeed(undefined, browserHistory(scope))
 let reading = false
 let reconnecting = !navigator.onLine
 let timer: number
@@ -12,7 +14,16 @@ async function read() {
   if (document.hidden || reading || !navigator.onLine) return
   reading = true
   try {
-    const delay = await feed.update()
+    const update = () => (document.hidden || !navigator.onLine ? interval : feed.update())
+    let delay: number
+    try {
+      delay = navigator.locks
+        ? await navigator.locks.request(scope, { signal: AbortSignal.timeout(8000) }, update)
+        : await update()
+    } catch {
+      // A blocked Web Locks API must not block reading public data.
+      delay = await update()
+    }
     reconnecting = !navigator.onLine
     notify()
     if (!document.hidden && navigator.onLine) timer = window.setTimeout(read, delay)

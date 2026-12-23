@@ -87,6 +87,15 @@ export class Reader {
     })
   }
 
+  remember(pages: Page[]) {
+    for (const page of pages)
+      for (const pool of page.pools) {
+        this.known.set(pool.id, pool)
+        for (const token of pool.assets) this.symbols.set(token.address, token.symbol)
+      }
+    this.trimCaches()
+  }
+
   async connect() {
     if ((await this.client.getChainId()) !== robinhood.id) throw Error('Expected chain 4663')
   }
@@ -188,18 +197,26 @@ export class Reader {
   async scan(from: number, to: number, previous?: Hex): Promise<Page> {
     this.trimCaches()
     const blockNumber = BigInt(to)
-    const [first, end] = await Promise.all([this.header(from), this.header(to)])
+    const readLogs = () =>
+      this.client.request({
+        method: 'eth_getLogs',
+        params: [
+          {
+            fromBlock: toHex(from),
+            toBlock: toHex(to),
+            topics: [signatures],
+          },
+        ],
+      })
+    // Batch the initial log request with its headers in the browser.
+    // On subsequent scans, verify the parent before spending work on more logs.
+    const [first, end, initial] = await Promise.all([
+      this.header(from),
+      this.header(to),
+      this.compact && !previous ? readLogs() : undefined,
+    ])
     if (previous && first.parent !== previous) throw new Reorg()
-    const logs = await this.client.request({
-      method: 'eth_getLogs',
-      params: [
-        {
-          fromBlock: toHex(from),
-          toBlock: toHex(to),
-          topics: [signatures],
-        },
-      ],
-    })
+    const logs = initial ?? (await readLogs())
     if (logs.length >= 10000) throw Error('Reduce page size')
     const keys = new Map<Hex, Key>(),
       births = new Map<Hex, number>()

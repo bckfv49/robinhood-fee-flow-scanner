@@ -13,7 +13,9 @@ import {
   period,
   activeDuration,
 } from './format.ts'
-import { bucketCount, explorer, factory, manager, type Report, type Row } from '../src/model.ts'
+import { explorer, factory, manager, type Report, type Row } from '../src/model.ts'
+import { openReport } from './report.ts'
+import { timeRange } from './market.ts'
 import { draw } from './chart.ts'
 import { pools } from './source.ts'
 import { address, inspect } from './detail.ts'
@@ -39,7 +41,18 @@ decorate()
 const dialog = $<HTMLDialogElement>('dialog')
 const body = $('#body')
 const query = $<HTMLInputElement>('#query')
+const stateKey = 'fee-flow:screen:' + location.pathname
 let params = new URLSearchParams(location.hash.slice(1))
+let savedView = ''
+if (!location.hash && location.protocol !== 'file:') {
+  try {
+    const nav = performance.getEntriesByType?.('navigation')?.[0] as
+      PerformanceNavigationTiming | undefined
+    if (!nav || nav.type === 'reload' || nav.type === 'back_forward')
+      params = new URLSearchParams(sessionStorage.getItem(stateKey) ?? '')
+  } catch {}
+}
+let paused = false
 const initial = decodeView(params)
 const tabs = { scanner: initial.view, pins: defaultView(true) }
 let view = tabs.scanner
@@ -91,7 +104,10 @@ function share(options: { pool?: string; comparison?: boolean; axis?: number } =
     location.protocol === 'file:'
       ? 'https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html'
       : location.origin + location.pathname
-  void copy(base + '#' + p, 'Link copied')
+  void copy(
+    base + '#' + p,
+    paused ? 'Live link copied. Use Report for these exact values.' : 'Link copied',
+  )
 }
 function open(title: string, html: string) {
   body.onclick = null
@@ -148,18 +164,40 @@ function header(d: Report) {
   const full = shortRecording && d.seconds === 3600
   allWindow.textContent = shortRecording ? 'All' : '1h'
   allWindow.title = shortRecording ? 'Full recording' : 'One hour'
-  const label = disconnected
-    ? 'Disconnected'
-    : { replay: 'Snapshot', live: 'Live', syncing: 'Syncing', stale: 'RPC interrupted' }[d.mode]
+  const pause = $('#pause')
+  pause.title = paused ? 'Show the latest completed block' : 'Hold these values while scanning continues'
+  pause.hidden = d.mode === 'replay' || !d.end
+  pause.innerHTML = icon(paused ? 'play' : 'pause') + (paused ? 'Resume' : 'Pause')
+  pause.setAttribute('aria-label', paused ? 'Resume live updates' : 'Pause live updates')
+  pause.setAttribute('aria-pressed', String(paused))
+  const label = paused
+    ? 'Paused'
+    : disconnected
+      ? 'Disconnected'
+      : { replay: 'Snapshot', live: 'Live', syncing: 'Syncing', stale: 'RPC interrupted' }[d.mode]
   $('#title').textContent = watching ? 'Watchlist' : 'Pool scanner'
   $('#pin-count').textContent = pins.size ? String(pins.size) : ''
   $('#pins').setAttribute('aria-pressed', String(watching))
   $('#scanner').setAttribute('aria-pressed', String(!watching))
   $('#status').innerHTML =
-    `<span class="mode ${disconnected ? 'stale' : d.mode}">${!disconnected && d.mode === 'live' ? '<i></i>' : icon('clock')}${label}</span>` +
+    `<span class="mode ${paused ? 'paused' : disconnected ? 'stale' : d.mode}">${!paused && !disconnected && d.mode === 'live' ? '<i></i>' : icon('clock')}${label}</span>` +
     (d.end
       ? `<span class="dot">·</span>${d.mode === 'replay' ? date(d.end) + ' ' : ''}${clock(d.end)} UTC<span class="block">Block ${integer(d.block)}</span>`
       : '')
+  const partial = d.mode === 'live' && activeDuration(d) < d.seconds
+  if (partial) {
+    const fill = document.createElement('span')
+    fill.className = 'history-fill'
+    fill.title = 'Time covered by indexed swaps'
+    fill.innerHTML =
+      '<i style="--percent:' +
+      Math.round((activeDuration(d) / d.seconds) * 100) +
+      '%"></i>' +
+      period(activeDuration(d)) +
+      ' / ' +
+      period(d.seconds)
+    $('#status').append(fill)
+  }
   const note = $('#notice')
   note.textContent = disconnected
     ? 'Scanner unavailable. Retrying in 8 seconds.'
@@ -187,13 +225,6 @@ function header(d: Report) {
       note.textContent = 'Connecting to Robinhood Chain and checking recent swaps…'
     } else if (d.mode === 'syncing') {
       note.textContent = 'Catching up with the current block. Figures reflect the time shown above.'
-    } else if (activeDuration(d) < d.seconds) {
-      note.textContent =
-        'Collecting history · ' +
-        integer(activeDuration(d)) +
-        ' of ' +
-        integer(d.seconds) +
-        ' seconds indexed'
     }
     if (d.mode !== 'live') {
       const snapshot = document.createElement('a')
@@ -209,6 +240,8 @@ function header(d: Report) {
     live.textContent = 'Open live scanner'
     note.append(full ? ' · ' : 'Recorded mainnet swaps · ', live)
   }
+  if (partial && !disconnected) note.textContent = ''
+  if (paused) note.textContent = 'Block ' + integer(d.block) + ' · Scanning continues while paused.'
   note.hidden = !note.textContent
   choose('version', view.version)
   choose('window', d.seconds)
@@ -218,6 +251,10 @@ function header(d: Report) {
   $('#share').hidden = watching
   $('#applied').textContent = String(filterCount(view.filters) || '')
   $('#count').textContent = integer(visible.length)
+  $<HTMLButtonElement>('#report').disabled = !visible.length
+  $('#reset-view').hidden = !view.version && !view.query && !filterCount(view.filters)
+  $('#reset-view').textContent = view.query || view.version ? 'Clear search' : 'Show all'
+  if (view.version && !view.query) $('#reset-view').textContent = 'All versions'
   $<HTMLButtonElement>('#export').disabled = !visible.length
   const inactive = [...pins].filter((id) => !d.rows.some((r) => r.id === id))
   const context = $('#context')
@@ -227,8 +264,8 @@ function header(d: Report) {
       ? `<button id="inactive">${inactive.length} inactive · Manage</button> · `
       : '') +
     (layout
-      ? 'Select a tile to inspect its swaps'
-      : `<button id="explain-yield">${prior ? 'Change vs. prior ' + period(d.seconds) + ' · ' : ''}Top tx = largest share of yield ${icon('info')}</button>`)
+      ? '<span class="context-long">Select a tile to inspect its swaps</span>'
+      : `<button id="explain-yield"><span class="context-long">${prior ? 'Change vs. prior ' + period(d.seconds) + ' · ' : ''}Top tx = largest share of yield</span><span class="context-short">Top tx</span>${icon('info')}</button>`)
   if ($('#explain-yield')) $('#explain-yield').onclick = guide
   if ($('#inactive'))
     $('#inactive').onclick = () =>
@@ -254,6 +291,16 @@ function render() {
   if (!data) return
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const target = active?.closest('.table-box,#head') ? active.dataset : undefined
+  if (!watching && location.protocol !== 'file:') {
+    const p = encodeView(view, data.seconds, metric)
+    if (layout) p.set('layout', 'map')
+    if (savedView !== String(p)) {
+      savedView = String(p)
+      try {
+        sessionStorage.setItem(stateKey, savedView)
+      } catch {}
+    }
+  }
   visible = select(data, view, watching ? pins : undefined)
   header(data)
   draw(visible, data, metric, interval)
@@ -282,15 +329,14 @@ function render() {
 }
 function interval(index: number) {
   const d = data!
-  const step = d.bucketSeconds,
-    end = d.end - (bucketCount - 1 - index) * step
+  const { start, end } = timeRange(d, index)
   const entries = visible
     .map((r) => ({ r, bin: r.series.find((b) => b[0] === index) }))
     .filter((x) => x.bin && (metric === 2 || x.r.lp !== null))
     .sort((a, b) => b.bin![metric + 1]! - a.bin![metric + 1]!)
   open(
     'Interval activity',
-    `<p>${date(end)} · ${clock(Math.max(d.start, end - step + 1))}–${clock(end)} UTC</p>
+    `<p>${date(end)} · ${clock(start)}–${clock(end)} UTC</p>
     <p>Open a pool to inspect its swaps in this interval.</p>` +
       (entries
         .map(
@@ -365,9 +411,39 @@ $<HTMLSelectElement>('#screens').onchange = () => {
   metric = preset.metric
   seconds = preset.seconds
   if (seconds === data?.seconds) render()
-  else void refresh()
+  else {
+    paused = false
+    void refresh()
+  }
 }
 $('#share').onclick = () => share()
+$('#pause').onclick = () => {
+  if (!data || data.mode === 'replay') return
+  paused = !paused
+  sequence++
+  if (paused) header(data)
+  else {
+    header(data)
+    void refresh()
+  }
+}
+$('#report').onclick = () => {
+  if (data && visible.length) {
+    openReport(open, dialog, visible, data, view, metric, watching)
+  }
+}
+$('#reset-view').onclick = () => {
+  if (view.query) {
+    query.value = view.query = ''
+    reset()
+  } else if (view.version) {
+    view.version = 0
+    reset()
+  } else {
+    view.filters = { ...all }
+    reset()
+  }
+}
 $('#compare').onclick = () => comparison()
 $('#filters').onclick = () => {
   if (data)
@@ -404,19 +480,21 @@ document.addEventListener('click', (e) => {
   }
   const d = btn.dataset
   if (d.window) {
+    if (Number(d.window) === data?.seconds && seconds === data.seconds) return
+    paused = false
     seconds = Number(d.window)
     view.page = 0
     void refresh()
   }
-  if (d.version) {
+  if (d.version && Number(d.version) !== view.version) {
     view.version = Number(d.version)
     reset()
   }
-  if (d.metric) {
+  if (d.metric && Number(d.metric) !== metric) {
     metric = Number(d.metric)
     render()
   }
-  if (d.layout) {
+  if (d.layout && Number(d.layout) !== layout) {
     layout = Number(d.layout)
     render()
   }
@@ -448,7 +526,7 @@ function source() {
     'Robinhood Chain',
     `<p>Uniswap v3 and v4 · Mainnet · Chain ID 4663</p>
     ${line('Source', d.mode === 'replay' ? 'Recorded swaps' : d.webRpc ? 'Public RPC · ' + d.webRpc : 'JSON-RPC')}
-    ${d.webRpc ? '<p>This tab reads verified pool contracts and recent swaps directly from public RPC endpoints. It checks for new data about every 12 seconds, 32 blocks behind the chain tip. Updates pause in background tabs. A new tab starts with a short history.</p><p><a class="link" href="./snapshot.html">Explore a recording</a></p>' : ''}
+    ${d.webRpc ? '<p>This tab reads verified pool contracts and recent swaps directly from public RPC endpoints. It checks for new data about every 12 seconds, 32 blocks behind the chain tip. Updates pause in background tabs. Recent public blocks can be reused after a reload or in another tab. The scanner checks the saved block hash and timestamp first. If saved blocks are unavailable it starts with a short history.</p><p><a class="link" href="./snapshot.html">Explore a recording</a></p>' : ''}
     ${
       d.block
         ? line('Through', date(d.end) + ' · ' + clock(d.end) + ' UTC') +
@@ -474,7 +552,8 @@ function guide() {
     <h3>Active depth</h3><p>Estimated capital around the current price, from P ÷ 1.01 to P × 1.01. The model holds post-swap liquidity constant across the band. Actual liquidity changes at ticks. The table shows the last observed depth.</p>
     <h3>LP fees</h3><p>Input value times the swap fee after the estimated protocol share. The rate shown in the table is the latest total swap fee. An asterisk marks dynamic fees. Protocol settings and the ETH quote are sampled at each batch end.</p>
     <p>Dollar estimates use USDG at $1 or ETH and WETH at the ETH/USDG pool price. Unpriced pools show a dash and contribute only to counts and fee yield.</p>
-    <h3>Chart</h3><p>The line accumulates the selected metric across matching pools. Bars show individual intervals. Select a point to inspect the swaps behind it. All times are UTC. On the map, tile area represents estimated LP fees and color indicates top transaction share.</p>
+    <h3>Share or save</h3><p>Share opens the chosen filters on the latest data. Report captures the rows at the block on screen. Save the report as HTML for offline reading, or use Print / PDF. CSV includes the raw values for all matching pools.</p>
+    <h3>Chart</h3><p>The line accumulates the selected metric across matching pools. Bars show individual intervals. Select a point to inspect the swaps behind it. All times are UTC. The activity bars beside each pool show fee yield by interval, scaled to its own peak. On the map, tile area represents estimated LP fees and color indicates top transaction share.</p>
     <h3>Limits</h3><p>Fees exclude gas, liquidity changes between swaps, hook transfers and changes in token value. A high ratio may reflect a thin pool. Token symbols can be imitated. Verify contract addresses before relying on them.</p>
     <p>${link('https://developers.uniswap.org/docs/protocols/v4/deployments', 'Uniswap deployments')}</p>`,
   )
@@ -540,6 +619,7 @@ $('#export').onclick = () => {
 }
 let restore = true
 window.addEventListener('hashchange', () => {
+  paused = false
   params = new URLSearchParams(location.hash.slice(1))
   const next = decodeView(params)
   seconds = next.seconds
@@ -556,6 +636,7 @@ window.addEventListener('hashchange', () => {
   void refresh()
 })
 async function refresh() {
+  if (paused) return
   const id = ++sequence
   let next: Report
   try {
@@ -571,7 +652,17 @@ async function refresh() {
     }
     return
   }
-  if (id !== sequence || (dialog.open && data)) return
+  if (id !== sequence || (dialog.open && data) || paused) return
+  if (
+    !disconnected &&
+    !restore &&
+    data?.blockHash === next.blockHash &&
+    data?.seconds === next.seconds &&
+    data.mode === next.mode &&
+    data.webRpc === next.webRpc &&
+    data.rows === next.rows
+  )
+    return
   disconnected = false
   data = next
   render()

@@ -82,6 +82,7 @@ export interface Rule {
   newOnly: boolean
   maxConcentration?: number
 }
+export const defaultRule: Rule = { minBps: 5, minDepth: 1000, minSwaps: 5, window: 300, newOnly: true }
 export interface Hit {
   time: number
   id: Hex

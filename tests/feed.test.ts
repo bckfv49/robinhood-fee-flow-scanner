@@ -1,44 +1,48 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { type Hex, type Page } from '../src/model.ts'
+import type { HistoryStore, Batch } from '../web/history.ts'
 import { Reorg } from '../src/chain.ts'
 import { BrowserFeed, confirmations, endpoints } from '../web/feed.ts'
 
 const hex = (n: number) => ('0x' + n.toString(16).padStart(64, '0')) as Hex
-function scenario() {
+function scenario(storage?: HistoryStore) {
   const state = { height: 1000, down: false, fork: false }
   const reads: string[] = []
   const calls: [number, number, string | undefined][] = []
-  const feed = new BrowserFeed((url) => ({
-    async connect() {
-      reads.push(url)
-      if (state.down) throw Error('offline')
-    },
-    async header(n) {
-      return { time: n, hash: hex(n), parent: hex(n - 1) }
-    },
-    async height() {
-      if (state.down) throw Error('offline')
-      return state.height + confirmations
-    },
-    async scan(from, to, parent) {
-      calls.push([from, to, parent])
-      if (state.fork) throw new Reorg()
-      const page: Page = {
-        from,
-        to,
-        hash: hex(to),
-        start: from,
-        end: to,
-        eth: 2500,
-        swaps: [],
-        pools: [],
-        excluded: 0,
-        unpriced: 0,
-      }
-      return page
-    },
-  }))
+  const feed = new BrowserFeed(
+    (url) => ({
+      async connect() {
+        reads.push(url)
+        if (state.down) throw Error('offline')
+      },
+      async header(n) {
+        return { time: n, hash: hex(n), parent: hex(n - 1) }
+      },
+      async height() {
+        if (state.down) throw Error('offline')
+        return state.height + confirmations
+      },
+      async scan(from, to, parent) {
+        calls.push([from, to, parent])
+        if (state.fork) throw new Reorg()
+        const page: Page = {
+          from,
+          to,
+          hash: hex(to),
+          start: from,
+          end: to,
+          eth: 2500,
+          swaps: [],
+          pools: [],
+          excluded: 0,
+          unpriced: 0,
+        }
+        return page
+      },
+    }),
+    storage,
+  )
   return { state, reads, calls, feed }
 }
 
@@ -98,4 +102,53 @@ test('long absences and forks discard disconnected history and expire old drilld
   state.fork = false
   await feed.update()
   assert.equal(feed.report(60, true, 4002).mode, 'live')
+})
+
+test('reload verifies the cached tip and starts over on a fork or a broken store', async () => {
+  const tip = Math.floor(Date.now() / 1000) - 3
+  const batches: Batch[] = []
+  const storage: HistoryStore = {
+    async load() {
+      return batches
+    },
+    async save(batch) {
+      batches.push(batch)
+    },
+  }
+  async function resume(store: HistoryStore) {
+    const current = scenario(store)
+    current.state.height = tip
+    await current.feed.update()
+    assert.equal(current.feed.report(300, true).block, tip)
+    return current
+  }
+  const first = await resume(storage)
+  assert.equal(first.calls.length, 1)
+  const second = await resume(storage)
+  assert.equal(second.calls.length, 0)
+  const r = second.feed.report(300, true)
+  assert.equal(r.rows, second.feed.report(300, true).rows)
+  assert.equal(r.availableSeconds, 96)
+  batches[0]!.page.hash = hex(7)
+  const fork = await resume(storage)
+  assert.equal(fork.calls.length, 1)
+  assert.equal(fork.feed.report(300, true).blockHash, hex(tip))
+  const blocked = await resume({
+    async load() {
+      throw Error('blocked')
+    },
+    async save() {
+      throw Error('blocked')
+    },
+  })
+  assert.equal(blocked.calls.length, 1)
+  const full = await resume({
+    async load() {
+      return []
+    },
+    async save() {
+      throw Error('full')
+    },
+  })
+  assert.equal(full.feed.report(300, true).mode, 'live')
 })

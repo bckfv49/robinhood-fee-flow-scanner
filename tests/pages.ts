@@ -79,14 +79,49 @@ try {
   await p.clock.install()
   await p.goto(url)
   await p.waitForSelector('#status .live')
+  const cover = await p.locator('meta[property="og:image"]').getAttribute('content')
+  assert.ok(cover?.endsWith('/scanner.png'))
+  assert.deepEqual(await readFile('dist/pages/scanner.png'), await readFile('docs/scanner.png'))
   const block = () => p.locator('#status .block').textContent()
   assert.equal(await block(), 'Block 1,000')
   assert.equal(await p.locator('#recording').count(), 0)
   assert.ok(calls.includes('eth_getLogs') && calls.includes('eth_call'))
+  await p.locator('#pause').click()
+  assert.ok(await p.locator('.mode.paused').isVisible())
+  await p.evaluate(() =>
+    window.addEventListener(
+      'feedchange',
+      () => {
+        document.body.dataset.received = '1'
+      },
+      { once: true },
+    ),
+  )
   tip += 110
   time += 12
   await p.clock.fastForward(12500)
+  await p.waitForFunction(() => document.body.dataset.received === '1')
+  assert.equal(await block(), 'Block 1,000')
+  await p.locator('#pause').click()
   await p.waitForFunction(() => document.querySelector('.block')?.textContent === 'Block 1,110')
+  const before = await p.locator('.history-fill').textContent()
+  const scans = () => calls.filter((x) => x === 'eth_getLogs').length
+  const scanned = scans()
+  await p.locator('#query').fill('WETH')
+  await p.locator('[data-version="4"]').click()
+  await p.locator('[data-metric="1"]').click()
+  const requestsBeforeReload = calls.length
+  await p.reload()
+  await p.waitForSelector('#status .live')
+  assert.equal(await block(), 'Block 1,110')
+  assert.equal(scans(), scanned)
+  assert.ok(calls.slice(requestsBeforeReload).includes('eth_getBlockByNumber'))
+  assert.equal(await p.locator('.history-fill').textContent(), before)
+  assert.equal(await p.inputValue('#query'), 'WETH')
+  assert.equal(await p.locator('[data-version="4"]').getAttribute('aria-pressed'), 'true')
+  assert.equal(await p.locator('[data-metric="1"]').getAttribute('aria-pressed'), 'true')
+  await p.locator('#reset-view').click()
+  assert.equal(await p.inputValue('#query'), '')
   await p.context().setOffline(true)
   await p.waitForSelector('#status .stale')
   assert.equal(await block(), 'Block 1,110')
@@ -99,9 +134,29 @@ try {
   await p.waitForSelector('tbody tr')
   assert.equal(await p.locator('#status .replay').innerText(), 'Snapshot')
   assert.equal(await p.locator('#notice a').getAttribute('href'), './')
+  const total = await p.locator('#amount').innerText()
+  const matches = await p.locator('#count').innerText()
+  await p.goto(url + 'report.html')
+  assert.equal(await p.locator('tbody tr').count(), Number(matches))
+  assert.equal(await p.locator('.metrics b').first().innerText(), total)
+  assert.equal(await p.locator('script').count(), 0)
+  for (const width of [320, 390, 680, 681, 1100]) {
+    await p.setViewportSize({ width, height: 844 })
+    assert.ok(
+      await p.locator('.scroll').evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      'Report overflows at ' + width,
+    )
+    assert.ok(
+      await p
+        .locator('tbody tr:first-child td:last-child')
+        .evaluate((el) => el.getBoundingClientRect().right <= innerWidth),
+    )
+  }
   assert.equal(calls.length, requests)
   assert.deepEqual(failures, [])
-  console.log('Pages build, mocked RPC polling, offline recovery and recording passed')
+  console.log(
+    'Pages build, mocked RPC polling, pause, verified cache, offline recovery and recording passed',
+  )
 } finally {
   await browser.close()
 }

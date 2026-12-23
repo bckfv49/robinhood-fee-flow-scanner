@@ -18,6 +18,11 @@ import {
   Copy,
   Info,
   Clock,
+  Pause,
+  Play,
+  FileChartColumn,
+  Printer,
+  ArrowRight,
   GitCompareArrows,
   Link2,
   ArrowLeft,
@@ -51,6 +56,11 @@ const icons = {
   copy: Copy,
   info: Info,
   clock: Clock,
+  pause: Pause,
+  play: Play,
+  report: FileChartColumn,
+  print: Printer,
+  arrow: ArrowRight,
   compare: GitCompareArrows,
   share: Link2,
   back: ArrowLeft,
@@ -61,13 +71,18 @@ const icons = {
   table: Table2,
   chevron: ChevronDown,
 }
+const svg = new Map<string, string>()
 export function icon(key: keyof typeof icons) {
-  return createElement(icons[key], {
+  const cached = svg.get(key)
+  if (cached) return cached
+  const result = createElement(icons[key], {
     width: '18',
     height: '18',
     'aria-hidden': 'true',
     'stroke-width': '1.5',
   }).outerHTML
+  svg.set(key, result)
+  return result
 }
 export function decorate() {
   for (const node of document.querySelectorAll<HTMLElement>('[data-icon]'))
@@ -92,13 +107,13 @@ export const precise = (n: number | null) =>
 export const basis = (n: number) => (n > 0 && n < 0.01 ? '<0.01' : cash.format(n))
 export const percent = (n: number) => Number((n / 10000).toFixed(6)) + '%'
 export const clock = (n: number) => new Date(n * 1000).toISOString().slice(11, 19)
-export const date = (n: number) =>
-  new Date(n * 1000).toLocaleDateString('en-GB', {
-    timeZone: 'UTC',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
+const utcDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'UTC',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+})
+export const date = (n: number) => utcDate.format(n * 1000)
 export const link = (url: string, label: string) =>
   `<a class="link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)} ${icon('upRight')}</a>`
 export const line = (label: string, value: string) =>
@@ -129,20 +144,27 @@ export function csv(values: (string | number | null)[][]) {
     .join('\r\n')
 }
 export const shareText = (v: number | null) =>
-  v === null ? '—' : (v > 0 && v < 0.1 ? '<0.1' : Number(v.toFixed(1))) + '%'
+  v === null
+    ? '—'
+    : (v > 0 && v < 0.1 ? '<0.1' : v > 99.9 && v < 100 - 1e-8 ? '>99.9' : Number(v.toFixed(1))) + '%'
 export function change(r: Row) {
   const d = delta(r)
   if (d === null) return '—'
   return (d > 0 ? '+' : d < 0 ? '−' : '') + basis(Math.abs(d)) + ' bp'
 }
 export function period(seconds: number) {
-  return seconds % 60 === 0 ? seconds / 60 + 'm' : seconds + 's'
+  if (seconds < 60) return seconds + 's'
+  if (seconds % 3600 === 0) return seconds / 3600 + 'h'
+  return Math.floor(seconds / 60) + 'm' + (seconds % 60 ? ' ' + (seconds % 60) + 's' : '')
 }
 export const activeDuration = (r: { start: number; end: number }) =>
   r.end ? Math.max(0, r.end - r.start + 1) : 0
 export function download(rows: (string | number | null)[][], filename: string) {
+  downloadFile(csv(rows), filename, 'text/csv;charset=utf-8')
+}
+export function downloadFile(content: string, filename: string, type: string) {
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' }))
+  a.href = URL.createObjectURL(new Blob([content], { type }))
   a.download = filename
   a.click()
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)

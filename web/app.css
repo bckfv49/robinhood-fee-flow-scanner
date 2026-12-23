@@ -340,7 +340,7 @@ footer,
 }
 #chart {
   position: relative;
-  height: 204px;
+  height: 180px;
   margin-top: 20px;
   color: var(--accent);
   cursor: crosshair;
@@ -365,6 +365,7 @@ footer,
 }
 .blank {
   display: grid;
+  text-align: center;
   color: var(--muted);
   place-items: center;
   height: 100%;
@@ -454,11 +455,11 @@ footer,
   font-size: 13px;
 }
 .table-tools {
-  margin: 32px 0 16px;
+  margin: 32px 0 10px;
   gap: 12px;
 }
 .table-tools h2 {
-  margin-right: auto;
+  margin-right: 4px;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -882,12 +883,7 @@ summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.table-tools {
-  margin-bottom: 10px;
-}
-.table-tools h2 {
-  margin-right: 4px;
-}
+
 #layouts {
   margin-right: auto;
 }
@@ -1137,7 +1133,7 @@ button.tile.tone-3:focus-visible {
   color: var(--sub);
 }
 .pool-actions {
-  margin: 16px 0 24px;
+  margin: 8px 0 12px;
   gap: 24px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--edge);
@@ -1154,6 +1150,7 @@ button.tile.tone-3:focus-visible {
   fill: currentColor;
 }
 .pool-stats {
+  row-gap: 8px;
   margin: 12px 0;
   color: var(--sub);
   font-size: 13px;
@@ -1170,7 +1167,7 @@ button.tile.tone-3:focus-visible {
   color: var(--accent);
 }
 .contracts {
-  margin: 12px 0 0;
+  margin: 6px 0 0;
 }
 summary {
   color: var(--sub);
@@ -1363,7 +1360,7 @@ dialog.wide {
 }
 @media (min-width: 1550px) {
   #chart {
-    height: 236px;
+    height: 212px;
   }
   #breakdown {
     padding: 32px;
@@ -1525,7 +1522,7 @@ dialog.wide {
   }
   .page-title {
     display: block;
-    margin: 20px 0 16px;
+    margin: 12px 0;
   }
   .actions {
     margin-top: 16px;
@@ -1554,10 +1551,7 @@ dialog.wide {
   #metric-title {
     font-size: 12px;
   }
-  #chart {
-    height: 180px;
-    margin-top: 12px;
-  }
+
   #chart text {
     font-size: 11px;
   }
@@ -1566,10 +1560,7 @@ dialog.wide {
     gap: 12px;
     font-size: 13px;
   }
-  .table-tools {
-    flex-wrap: wrap;
-    margin: 24px 0 12px;
-  }
+
   .search {
     order: 4;
     flex: 0 0 100%;
@@ -1941,13 +1932,7 @@ dialog.wide {
     min-width: 94px;
     line-height: 17px;
   }
-  .table-tools {
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas: 'title layout screen' 'search search search' 'version version filters';
-  }
-  #versions {
-    justify-self: start;
-  }
+
   #layouts {
     justify-self: start;
   }
@@ -2044,9 +2029,7 @@ dialog.wide {
   .table-box .pair-name {
     max-width: calc(100vw - 238px);
   }
-  .page-title .actions {
-    gap: 6px;
-  }
+
   .page-title .actions .outlined {
     padding: 0 8px;
   }
@@ -2074,9 +2057,7 @@ dialog.wide {
   .pool-stats strong {
     font-size: 19px;
   }
-  .table-tools {
-    grid-template-columns: auto 1fr minmax(105px, auto);
-  }
+
   .picker select {
     font-size: 12px;
     padding-left: 8px;
@@ -2155,6 +2136,348 @@ dialog.wide {
   }
   .pool-actions {
     gap: 10px;
+  }
+}
+
+.title-row,
+.history-fill,
+.tx-rest,
+.report-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#pause {
+  border: 1px solid #383a3f;
+  color: var(--sub);
+  gap: 6px;
+  border-radius: 6px;
+  padding: 0 10px;
+  height: 30px;
+  font-size: 13px;
+}
+#pause svg {
+  width: 14px;
+}
+#pause:hover,
+#pause[aria-pressed='true'],
+.mode.paused {
+  color: var(--accent);
+}
+.history-fill {
+  gap: 8px;
+  margin-left: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.history-fill i {
+  display: block;
+  position: relative;
+  border-radius: 3px;
+  height: 4px;
+  background: #393c40;
+  width: 48px;
+}
+.history-fill i::before {
+  content: '';
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  width: var(--percent);
+  border-radius: inherit;
+  background: var(--accent);
+}
+#chart .bar.highest {
+  opacity: 1;
+}
+#peak {
+  color: var(--muted);
+  font-size: 13px;
+  height: 28px;
+  margin: 4px 0 0;
+  gap: 8px;
+}
+#peak strong {
+  color: var(--text);
+}
+#peak svg {
+  width: 16px;
+  color: var(--accent);
+}
+#peak:hover strong {
+  color: var(--accent);
+}
+.context-short {
+  display: none;
+}
+#reset-view {
+  color: var(--sub);
+  min-height: 24px;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #55585d;
+}
+#reset-view:hover {
+  color: var(--accent);
+}
+.activity {
+  text-align: center;
+  width: 120px;
+}
+.activity-plot {
+  display: block;
+  width: 96px;
+  height: 26px;
+  color: #aaafb8;
+}
+.scope,
+.tx-rest {
+  font-size: 13px;
+  color: var(--muted);
+}
+.tx-impact {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+#body .tx-impact .line {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+}
+.tx-rest {
+  justify-content: space-between;
+  min-height: 32px;
+}
+#top-only {
+  color: var(--accent);
+  height: 32px;
+}
+#top-only[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.contracts + h3 {
+  margin-top: 16px;
+}
+#report-preview {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 232px);
+  min-height: 320px;
+  background: white;
+  border: 0;
+  border-radius: 8px;
+}
+@media (max-width: 1340px) {
+  .activity {
+    display: none;
+  }
+}
+@media (max-width: 1120px) {
+  #reset-view {
+    margin-left: auto;
+    margin-right: 12px;
+  }
+  .history-fill i {
+    width: 32px;
+  }
+}
+@media (max-width: 1000px) {
+  #export span {
+    display: none;
+  }
+  #export {
+    width: 40px;
+    padding: 0;
+  }
+  .page-title .actions {
+    gap: 8px;
+  }
+  #windows button {
+    min-width: 36px;
+    padding: 0 8px;
+  }
+}
+@media (max-width: 810px) {
+  #report {
+    padding: 0 10px;
+  }
+  #report span,
+  .history-fill i {
+    display: none;
+  }
+  .page-title .actions {
+    gap: 6px;
+  }
+}
+@media (max-width: 720px) {
+  .top {
+    padding-top: 8px;
+  }
+  .brand img {
+    height: 32px;
+    width: 32px;
+  }
+  nav {
+    height: 40px;
+  }
+  h1 {
+    font-size: 24px;
+    line-height: 32px;
+  }
+  #status {
+    margin-top: 0;
+    font-size: 12px;
+    gap: 6px;
+  }
+  #pause {
+    height: 28px;
+  }
+  #report span,
+  .history-fill i {
+    display: block;
+  }
+  #chart {
+    height: 148px;
+    margin-top: 8px;
+  }
+  #peak {
+    font-size: 12px;
+  }
+  .plot,
+  #breakdown {
+    padding: 12px 14px;
+  }
+  #breakdown {
+    gap: 8px 12px;
+  }
+  #breakdown .line strong,
+  .split-row b {
+    margin-top: 0;
+  }
+  .split-row,
+  #breakdown .line {
+    line-height: 18px;
+  }
+  .table-tools {
+    margin: 16px 0 4px;
+  }
+  .context {
+    margin-bottom: 4px;
+  }
+  .context-long,
+  kbd {
+    display: none;
+  }
+  .context-short {
+    display: inline;
+  }
+  .notice {
+    margin: 0 0 12px;
+  }
+  #reset-view {
+    margin-right: 4px;
+  }
+  .search {
+    padding: 0 8px;
+  }
+  .search input::placeholder {
+    font-size: 14px;
+  }
+  .page-title .actions {
+    margin-top: 8px;
+  }
+  #windows button {
+    min-width: 32px;
+  }
+}
+@media (max-width: 580px) {
+  .table-tools {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .filter-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #filters {
+    padding: 0 8px;
+    min-width: 40px;
+    gap: 4px;
+  }
+  #versions button {
+    padding: 0 7px;
+    min-width: 32px;
+  }
+  #chart {
+    height: 136px;
+  }
+  #amount {
+    margin: 0;
+  }
+  #order {
+    max-width: 130px;
+  }
+  .tx-rest,
+  .scope {
+    font-size: 12px;
+  }
+  .report-tools button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 410px) {
+  #windows button {
+    min-width: 30px;
+    padding: 0 6px;
+  }
+  #report {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  #versions button {
+    min-width: 28px;
+    padding: 0 6px;
+  }
+}
+@media (max-width: 380px) {
+  #report span,
+  .history-fill i,
+  .search svg {
+    display: none;
+  }
+  #report {
+    width: 40px;
+  }
+  #order {
+    max-width: 118px;
+  }
+  #versions button {
+    min-width: 26px;
+    padding: 0 4px;
+  }
+  #peak {
+    gap: 5px;
+  }
+  #status {
+    flex-wrap: wrap;
+  }
+  #reset-view {
+    margin-right: 0;
+  }
+  .tx-impact {
+    padding-inline: 10px;
+  }
+  .tx-rest {
+    gap: 4px;
+  }
+  #body .tx-impact .line {
+    font-size: 12px;
   }
 }
 

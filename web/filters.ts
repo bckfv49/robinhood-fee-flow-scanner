@@ -31,17 +31,23 @@ function persist() {
   }
 }
 function nameOf(view: View, report: Report, metric: number) {
+  if (!stored.size) return
   const value = String(encodeView(view, report.seconds, metric))
   return [...stored].find(([, v]) => v === value)?.[0]
 }
+let optionsKey = ''
 export function screens(view: View, report: Report, metric: number) {
   const el = $<HTMLSelectElement>('#screens')
   const saved = nameOf(view, report, metric)
   const active = presetOf(view.filters)
-  const options = Object.keys(presets).map((n) => new Option(n, 'preset:' + n))
-  if (!active && !saved) options.unshift(new Option('Custom filters', 'custom'))
-  for (const name of stored.keys()) options.push(new Option('Saved · ' + name, 'saved:' + name))
-  el.replaceChildren(...options)
+  const key = JSON.stringify([!active && !saved, ...stored.keys()])
+  if (key !== optionsKey) {
+    optionsKey = key
+    const options = Object.keys(presets).map((n) => new Option(n, 'preset:' + n))
+    if (!active && !saved) options.unshift(new Option('Custom filters', 'custom'))
+    for (const name of stored.keys()) options.push(new Option('Saved · ' + name, 'saved:' + name))
+    el.replaceChildren(...options)
+  }
   el.value = saved ? 'saved:' + saved : active ? 'preset:' + active : 'custom'
 }
 export function applyScreen(value: string) {

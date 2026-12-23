@@ -1,10 +1,15 @@
 import { native, windows, type Pool, type Report, type Row } from '../src/model.ts'
 
+const textIndex = new WeakMap<Pool, string[][]>()
 // Accept copied pair labels, either token order and exact contract fragments.
 export function matches(pool: Pool, input: string) {
   const term = input.trim().toLowerCase()
   if (!term) return true
-  const fields = pool.assets.map((asset) => [asset.symbol.toLowerCase(), asset.address.toLowerCase()])
+  let fields = textIndex.get(pool)
+  if (!fields) {
+    fields = pool.assets.map((asset) => [asset.symbol.toLowerCase(), asset.address.toLowerCase()])
+    textIndex.set(pool, fields)
+  }
   const parts = term.split(/[\s/,:]+/).filter(Boolean)
   const contains = (i: number, text: string) => fields[i]!.some((s) => s.includes(text))
   if (parts.length === 2) {

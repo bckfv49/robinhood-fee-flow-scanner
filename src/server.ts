@@ -4,7 +4,7 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Reader, Reorg } from './chain.ts'
 import { Alerts, message, telegram } from './alerts.ts'
-import { historySeconds, windows, type Page, type Report, type Rule } from './model.ts'
+import { defaultRule, historySeconds, windows, type Page, type Report, type Rule } from './model.ts'
 import { evidence, rank, summary } from './ranking.ts'
 import { storage } from './storage.ts'
 
@@ -23,10 +23,10 @@ const token = !replay && env.TELEGRAM_BOT_TOKEN,
   chat = !replay && env.TELEGRAM_CHAT_ID
 if (!!token !== !!chat) throw Error('Set both Telegram variables or neither')
 const rule: Rule = {
-  minBps: number('ALERT_BPS', 5),
-  minDepth: number('ALERT_DEPTH', 1000),
-  minSwaps: number('ALERT_SWAPS', 5, 1),
-  window: number('ALERT_SECONDS', 300),
+  minBps: number('ALERT_BPS', defaultRule.minBps),
+  minDepth: number('ALERT_DEPTH', defaultRule.minDepth),
+  minSwaps: number('ALERT_SWAPS', defaultRule.minSwaps, 1),
+  window: number('ALERT_SECONDS', defaultRule.window),
   newOnly: env.ALERT_NEW_ONLY !== 'false',
   maxConcentration: number('ALERT_MAX_TX_PERCENT', 100, 0, 100),
 }
@@ -94,7 +94,7 @@ async function index() {
   let reader = new Reader(env.RPC_URL)
   let connected = false,
     size = 520
-  for (const p of pages) for (const pool of p.pools) reader.known.set(pool.id, pool)
+  reader.remember(pages)
   while (running) {
     let delay = 5000
     try {
@@ -153,17 +153,26 @@ async function index() {
 }
 
 // Reuse aggregation across browsers for the same immutable head.
-const summaries = new Map<number, ReturnType<typeof summary>>()
-function report(seconds: number): Report {
+const summaries = new Map<number, { hash: Report['blockHash']; mode: Report['mode']; body: Encoded }>()
+function report(seconds: number) {
   let cached = summaries.get(seconds)
-  const latest = pages.at(-1)
-  if (!cached || cached.blockHash !== (latest?.hash ?? null)) {
-    cached = summary(pages, seconds)
+  const hash = pages.at(-1)?.hash ?? null
+  const mode = state()
+  if (!cached || cached.hash !== hash || cached.mode !== mode) {
+    const data: Report = {
+      ...summary(pages, seconds),
+      mode,
+      rule,
+      telegram: !!token,
+      hits: alerts.history,
+    }
+    cached = { hash, mode, body: { plain: Buffer.from(JSON.stringify(data)) } }
     summaries.set(seconds, cached)
   }
-  return { ...cached, mode: state(), rule, telegram: !!token, hits: alerts.history }
+  return cached.body
 }
-const files = new Map<string, [string, Buffer]>()
+type Encoded = { plain: Buffer; gzip?: Buffer }
+const files = new Map<string, [string, Encoded]>()
 for (const [url, mime] of Object.entries({
   '/': 'text/html; charset=utf-8',
   '/app.js': 'text/javascript',
@@ -171,23 +180,30 @@ for (const [url, mime] of Object.entries({
   '/mark.svg': 'image/svg+xml',
   '/geist.woff2': 'font/woff2',
 })) {
-  files.set(url, [mime, await readFile('dist' + (url === '/' ? '/index.html' : url))])
+  files.set(url, [mime, { plain: await readFile('dist' + (url === '/' ? '/index.html' : url)) }])
 }
 function json(res: ServerResponse, data: unknown, status = 200) {
-  const payload = Buffer.from(JSON.stringify(data))
-  const compressed = payload.length > 2048 && /\bgzip\b/.test(res.req.headers['accept-encoding'] ?? '')
+  send(res, { plain: Buffer.from(JSON.stringify(data)) }, 'application/json', status)
+}
+function send(res: ServerResponse, body: Encoded, type = 'application/json', status = 200) {
+  const acceptsGzip = (res.req.headers['accept-encoding'] ?? '')
+    .split(',')
+    .some((entry) => /^gzip(?:\s*;\s*q=(?:1(?:\.0+)?|0?\.\d*[1-9]\d*))?$/i.test(entry.trim()))
+  const compress = body.plain.length > 2048 && !type.startsWith('font/') && acceptsGzip
+  const payload = compress ? (body.gzip ??= gzipSync(body.plain, { level: 1 })) : body.plain
   res.writeHead(status, {
-    'content-type': 'application/json',
-    'cache-control': 'no-store',
+    'content-type': type,
+    'content-length': payload.length,
+    'cache-control': type === 'application/json' ? 'no-store' : 'no-cache',
     vary: 'Accept-Encoding',
-    ...(compressed ? { 'content-encoding': 'gzip' } : {}),
+    ...(compress ? { 'content-encoding': 'gzip' } : {}),
   })
-  res.end(compressed ? gzipSync(payload, { level: 1 }) : payload)
+  res.end(payload)
 }
 const server = createServer((req, res) => {
   res.setHeader(
     'content-security-policy',
-    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; style-src 'self' 'unsafe-inline'",
+    "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
   )
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('referrer-policy', 'no-referrer')
@@ -199,11 +215,7 @@ const server = createServer((req, res) => {
     return json(res, { error: 'Bad request' }, 400)
   }
   const file = files.get(url.pathname)
-  if (file) {
-    res.writeHead(200, { 'content-type': file[0] })
-    res.end(file[1])
-    return
-  }
+  if (file) return send(res, file[1], file[0])
   const q = url.searchParams
   if (url.pathname === '/health') {
     const mode = state()
@@ -215,7 +227,7 @@ const server = createServer((req, res) => {
   }
   const seconds = Number(q.get('seconds') ?? 300)
   if (!windows.some((w) => w === seconds)) return json(res, { error: 'Unsupported window' }, 400)
-  if (url.pathname === '/api/pools') return json(res, report(seconds))
+  if (url.pathname === '/api/pools') return send(res, report(seconds))
   if (url.pathname === '/api/swaps') {
     const id = q.get('id')?.toLowerCase() ?? ''
     const end = Number(q.get('end') ?? pages.at(-1)?.end)

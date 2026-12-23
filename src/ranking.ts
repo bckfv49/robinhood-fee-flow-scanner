@@ -1,4 +1,12 @@
-import { bucketCount, type Page, type Row, type Hex, type Swap } from './model.ts'
+import {
+  defaultRule,
+  type Report,
+  bucketCount,
+  type Page,
+  type Row,
+  type Hex,
+  type Swap,
+} from './model.ts'
 
 export function rank(
   pages: Page[],
@@ -130,5 +138,15 @@ export function summary(pages: Page[], seconds: number, fitHistory = false) {
       return total + p.swaps.filter((s) => s.time > begin && s.lp === null).length
     }, 0),
     eth: latest?.eth ?? null,
+  }
+}
+
+export function replay(pages: Page[], seconds: number): Report {
+  return {
+    ...summary(pages, seconds),
+    mode: 'replay',
+    telegram: false,
+    rule: { ...defaultRule },
+    hits: [],
   }
 }

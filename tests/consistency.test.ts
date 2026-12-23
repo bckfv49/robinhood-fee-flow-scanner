@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { evidence, summary } from '../src/ranking.ts'
+import { evidence, summary, replay } from '../src/ranking.ts'
 import type { Page } from '../src/model.ts'
 import { windows } from '../src/model.ts'
+import { contiguous } from '../web/history.ts'
+import { aggregate, activity, timeRange } from '../web/market.ts'
 import { crossings } from '../src/alerts.ts'
 import { matches, decodeView, encodeView, defaultView, all } from '../web/selection.ts'
 const pages: Page[] = JSON.parse(gunzipSync(readFileSync('data/mainnet.json.gz')).toString())
@@ -163,5 +165,36 @@ test('a short live window retains individual seconds when an hour is selected', 
       }
       assert.ok([...counts.values()].every((n) => n === 0))
     }
+  }
+})
+
+test('only an ordered, recent, linked suffix can be restored', () => {
+  const batches = pages.map((page, i) => ({ page, parent: pages[i - 1]?.hash }))
+  const last = batches.at(-1)!.page
+  const valid = (list: typeof batches) => contiguous(list, 0, last.to, last.end)
+  assert.deepEqual(valid(batches), pages)
+  assert.deepEqual(contiguous(batches, 0, last.to, last.end + 181), [])
+  assert.deepEqual(contiguous(batches, 0, last.to - 1, last.end), [])
+  assert.deepEqual(valid([...batches.slice(0, -2), batches.at(-1)!]), [last])
+  assert.deepEqual(valid([...batches.slice(0, -1), { page: last, parent: undefined }]), [last])
+  const bad = { ...page, swaps: [{ ...swap, depth: NaN }] }
+  assert.deepEqual(contiguous([{ page: bad }], 0, bad.to, bad.end), [])
+})
+test('peak intervals, totals and pool activity reconcile with individual swaps', () => {
+  for (const seconds of windows) {
+    const d = replay(pages, seconds)
+    const all = pages.flatMap((p) => p.swaps).filter((s) => s.time >= d.start)
+    const pricedIds = new Set(d.rows.filter((r) => r.lp !== null).map((r) => r.id))
+    for (const metric of [0, 1, 2]) {
+      const a = aggregate(d.rows, metric)
+      const { start, end } = timeRange(d, a.peakIndex)
+      const value = (s: typeof swap) =>
+        metric === 2 ? 1 : !pricedIds.has(s.pool) ? 0 : ((metric === 0 ? s.lp : s.volume) ?? 0)
+      const exact = all.filter((s) => s.time >= start && s.time <= end).reduce((n, s) => n + value(s), 0)
+      assert.ok(Math.abs(a.peak - exact) < 1e-6)
+      assert.ok(Math.abs(a.total - all.reduce((n, s) => n + value(s), 0)) < 1e-6)
+      assert.ok(Math.abs(a.total - a.split[0] - a.split[1]) < 1e-6)
+    }
+    for (const row of d.rows) assert.doesNotMatch(activity(row, d), /NaN|undefined|Infinity/)
   }
 })

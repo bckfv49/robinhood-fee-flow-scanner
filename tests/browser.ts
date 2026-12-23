@@ -48,6 +48,7 @@ try {
       if (overflow.some((n) => n > 1)) errors.push(width + 'px overflow ' + overflow.join(','))
     }
     await p.setViewportSize({ width: 390, height: 844 })
+    assert.ok((await p.locator('tbody tr').first().boundingBox())!.y < 780)
     await p.locator('#filters').click()
     await p.locator('input[name=minDepth]').fill('0')
     await p.locator('input[name=minSwaps]').fill('0')
@@ -64,6 +65,7 @@ try {
     await p.locator('[data-pin]').first().click()
     await p.reload()
     await p.waitForSelector('tbody tr')
+    assert.equal(await p.locator('[data-version="4"]').getAttribute('aria-pressed'), 'true')
     await p.locator('#pins').click()
     assert.equal(await p.locator('tbody tr').count(), 1)
     await p.locator('#scanner').click()
@@ -129,6 +131,12 @@ try {
     const poolReport = (await (await fetch(base + '/api/pools?seconds=300')).json()) as Report
     const active = select(poolReport, defaultView())
     const pool = active[0]!
+    const endpoint = base + '/api/pools?seconds=300'
+    const plain = await fetch(endpoint, { headers: { 'accept-encoding': 'gzip;q=0' } })
+    const zipped = await fetch(endpoint, { headers: { 'accept-encoding': 'gzip' } })
+    assert.equal(plain.headers.get('content-encoding'), null)
+    assert.equal(zipped.headers.get('content-encoding'), 'gzip')
+    assert.deepEqual(await zipped.json(), await plain.json())
     const params = new URLSearchParams({
       seconds: '300',
       id: pool.id,
@@ -150,6 +158,45 @@ try {
     await p.locator('[data-metric="0"]').click()
     assert.equal(await p.locator('#count').innerText(), String(active.length))
     assert.ok(await p.locator('.movement').first().isVisible())
+    await p.locator('#peak').click()
+    await p.locator('.result').first().click()
+    await p.waitForSelector('.trade a')
+    await p.locator('#return').click()
+    assert.equal(await p.locator('#dialog-title').innerText(), 'Interval activity')
+    await p.locator('#close').click()
+    await p.locator('tbody .pair').first().click()
+    await p.waitForSelector('.trade a')
+    const tradeCount = await p.locator('.trade').count()
+    assert.ok((await p.locator('.trade').first().boundingBox())!.y < 690)
+    await p.locator('#top-only').click()
+    const targets = await p
+      .locator('.trade a')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')))
+    assert.ok(targets.length > 0 && targets.every((href) => href?.endsWith(pool.largestTx!)))
+    await p.locator('#top-only').click()
+    assert.equal(await p.locator('.trade').count(), tradeCount)
+    await p.locator('#close').click()
+    await p.locator('#report').click()
+    const preview = p.frameLocator('#report-preview')
+    await preview.locator('tbody tr').first().waitFor()
+    assert.equal(await preview.locator('tbody tr').count(), active.length)
+    assert.equal(
+      await preview.locator('.metrics b').first().innerText(),
+      await p.locator('#amount').innerText(),
+    )
+    assert.equal(await preview.locator('script').count(), 0)
+    assert.ok(
+      await preview.locator('.brand img').evaluate((el) => (el as HTMLImageElement).naturalWidth > 0),
+    )
+    const saved = p.waitForEvent('download')
+    await p.locator('#save-report').click()
+    let html = ''
+    for await (const part of await (await saved).createReadStream()) html += part.toString()
+    assert.ok(html.includes(poolReport.blockHash!))
+    assert.ok(html.includes('data:image/svg+xml;base64,'))
+    assert.equal(html, await p.locator('#report-preview').getAttribute('srcdoc'))
+    await fits('Report')
+    await p.locator('#close').click()
     await p.locator('#compare').click()
     assert.equal(await p.locator('[data-drop]').count(), 2)
     assert.equal(await p.locator('.compare-plot [class^=stroke]').count(), 2)
