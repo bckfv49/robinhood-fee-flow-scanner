@@ -76,6 +76,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check the current main commit
+        id: main
+        shell: bash
+        run: |
+          sha=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping deployment because main has moved to $sha."
+          fi
       - name: Publish the demo
+        if: steps.main.outputs.sha == github.sha
         id: deployment
         uses: actions/deploy-pages@v4
