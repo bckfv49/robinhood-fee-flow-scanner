@@ -80,6 +80,20 @@ function decode<T extends typeof v3 | typeof v4 | typeof init | typeof created>(
   })
 }
 
+// Pinax can return a bare object for a one-item batch. Send a single
+// request in that case and restore the array expected by the batch reader.
+export const fetchBatch: typeof fetch = async (input, init) => {
+  const calls = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+  if (!Array.isArray(calls) || calls.length !== 1) return fetch(input, init)
+  const [call] = calls
+  const response = await fetch(input, { ...init, body: JSON.stringify(call) })
+  if (!response.ok) return response
+  const reply = await response.json()
+  if (String(reply?.id) !== String(call.id) || !('result' in reply || 'error' in reply))
+    throw Error('Unexpected RPC response')
+  return Response.json([reply])
+}
+
 export class Reader {
   client
   known = new Map<Hex, Pool>()
@@ -94,6 +108,7 @@ export class Reader {
       batch: { multicall: { batchSize: 4096, wait: 4 } },
       transport: http(url, {
         timeout,
+        fetchFn: url === 'https://robinhood.rpc.pinax.network' ? fetchBatch : undefined,
         // BrowserFeed retries on a different node. Retrying here as well can
         // keep a cold tab waiting on the same stalled connection twice.
         retryCount: compact ? 0 : 4,
@@ -397,6 +412,7 @@ export class Reader {
     return {
       from,
       to,
+      ...(this.compact && { parent: first.parent }),
       hash: end.hash,
       start: first.time,
       end: end.time,

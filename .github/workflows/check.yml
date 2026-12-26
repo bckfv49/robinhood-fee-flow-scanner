@@ -51,6 +51,10 @@ jobs:
           else
             npx playwright install --with-deps --only-shell chromium
           fi
+      - name: Prepare the hourly history archive
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/history.ts
       - name: Capture the opening snapshot
         id: opening
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -108,6 +112,7 @@ jobs:
         id: opening
         run: |
           npm ci --ignore-scripts
+          node scripts/history.ts --reuse || echo "History will load directly from the RPC provider."
           if node scripts/opening.ts; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else

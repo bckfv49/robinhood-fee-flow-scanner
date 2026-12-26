@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { encodeAbiParameters, parseAbiParameters, toHex } from 'viem'
 import { endpoints, confirmations } from '../web/feed.ts'
@@ -21,6 +22,7 @@ try {
   p.setDefaultTimeout(7500)
   const mime: Record<string, string> = {
     html: 'text/html',
+    gz: 'application/gzip',
     css: 'text/css',
     js: 'text/javascript',
     svg: 'image/svg+xml',
@@ -37,6 +39,7 @@ try {
   ])
   const calls: string[] = []
   const scanAttempts: string[] = []
+  let hour: Buffer | undefined
   let interruptLogs = false
   function rpc({ id, method, params }: { id: number; method: string; params: unknown[] }) {
     calls.push(method)
@@ -67,11 +70,20 @@ try {
     if (address.startsWith(url)) {
       const name = address.slice(url.length) || 'index.html'
       assert.match(name, /^[a-zA-Z0-9._-]+$/)
+      if (name === 'history.json.gz') {
+        return hour ? route.fulfill({ contentType: mime.gz, body: hour }) : route.abort()
+      }
+      if (hour && name === 'index.html')
+        return route.fulfill({
+          contentType: mime.html,
+          body: raw.replace('<html ', '<html data-history '),
+        })
       return route.fulfill({
         contentType: mime[name.split('.').at(-1)!],
         body: await readFile('dist/pages/' + name),
       })
     }
+    if (hour) return // Hold both providers while a dated archive is available.
     const host = new URL(address).origin
     if (!endpoints.some((x) => x === host)) {
       failures.push('Unexpected request ' + address)
@@ -84,9 +96,13 @@ try {
     }
     if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
     const body = r.postDataJSON()
+    // Only interrupt the three startup attempts at the confirmed head.
+    // Older ranges have independent retries and must not count as a cold scan.
     if (
       interruptLogs &&
-      (Array.isArray(body) ? body : [body]).some((item) => item.method === 'eth_getLogs')
+      (Array.isArray(body) ? body : [body]).some(
+        (item) => item.method === 'eth_getLogs' && Number(item.params[0].toBlock) === tip,
+      )
     ) {
       scanAttempts.push(host)
       if (scanAttempts.length === 1) return // Wait for the scanner's own timeout.
@@ -264,6 +280,58 @@ try {
   assert.deepEqual(scanAttempts, [endpoints[0], endpoints[1], endpoints[0]])
   assert.equal(await cold.locator('#status .block').textContent(), 'Block 1,150')
   await cold.close()
+  // A dated hour should work on its own while both RPCs are stalled.
+  const end = Math.floor(Date.now() / 1000) - 30
+  const pool = active[0]!
+  const sample = saved.flatMap((page) => page.swaps).find((s) => s.pool === pool.id)!
+  const archive: Page = {
+    from: 1,
+    to: 4000,
+    start: end - 3601,
+    end,
+    parent: hash(0),
+    hash: hash(4000),
+    eth: 2000,
+    pools: [pool],
+    excluded: 0,
+    unpriced: 0,
+    swaps: [1200, 400, 120, 30, 20, 10].map((ago, i) => ({
+      ...sample,
+      time: end - ago,
+      block: 4000 - ago,
+      log: i,
+      hash: hash(4000 - ago),
+      volume: 100,
+      depth: 5000,
+      lp: 1,
+    })),
+  }
+  hour = gzipSync(JSON.stringify([archive]))
+  const slow = await context.newPage()
+  slow.setDefaultTimeout(7500)
+  slow.on('pageerror', (error) => failures.push(error.message))
+  await slow.goto(url + '#seconds=3600')
+  await slow.waitForFunction(() => document.querySelector('.block')?.textContent === 'Block 4,000')
+  await slow.locator('[data-metric="1"]').click()
+  for (const [seconds, count] of [
+    [60, 3],
+    [300, 4],
+    [900, 5],
+    [3600, 6],
+  ] as const) {
+    await slow.locator('[data-window="' + seconds + '"]').click()
+    assert.equal(await slow.innerText('#amount'), money(count * 100))
+    assert.equal(await slow.innerText('#status .mode'), 'Snapshot')
+  }
+  await slow.evaluate(() => {
+    for (const seconds of [60, 900, 300, 3600, 60])
+      document.querySelector<HTMLButtonElement>('[data-window="' + seconds + '"]')!.click()
+  })
+  assert.equal(await slow.innerText('#amount'), money(300))
+  await slow.locator('#rows .pair').first().click()
+  await slow.waitForSelector('.trade a')
+  assert.equal(await slow.locator('.trade a').count(), 3)
+  await slow.close()
   assert.deepEqual(failures, [])
   console.log(
     'Static snapshot, drilldown, live handoff, worker and fallback, polling, pause, verified cache, offline recovery and recording passed',

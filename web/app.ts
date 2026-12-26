@@ -199,7 +199,7 @@ function header(d: Report) {
   if (partial) {
     const fill = document.createElement('span')
     fill.className = 'history-fill'
-    fill.title = 'Time covered by indexed swaps'
+    fill.title = d.webRpc ? 'Loading earlier swaps in the background' : 'Time covered by indexed swaps'
     fill.innerHTML =
       '<i style="--percent:' +
       Math.round((activeDuration(d) / d.seconds) * 100) +
@@ -455,8 +455,10 @@ $<HTMLSelectElement>('#screens').onchange = () => {
   query.value = view.query
   metric = preset.metric
   seconds = preset.seconds
-  if (seconds === data?.seconds) render('data')
-  else {
+  if (seconds === data?.seconds) {
+    sequence++
+    render('data')
+  } else {
     paused = false
     void refresh()
   }
@@ -528,8 +530,9 @@ document.addEventListener('click', (e) => {
     if (Number(d.window) === data?.seconds && seconds === data.seconds) return
     paused = false
     seconds = Number(d.window)
+    choose('window', seconds)
     view.page = 0
-    void refresh()
+    void refresh(true)
   }
   if (d.version && Number(d.version) !== view.version) {
     view.version = Number(d.version)
@@ -686,7 +689,7 @@ window.addEventListener('hashchange', () => {
   restore = true
   void refresh()
 })
-async function refresh() {
+async function refresh(windowChanged = false) {
   if (paused) return
   const id = ++sequence
   let next: Report
@@ -706,6 +709,7 @@ async function refresh() {
   if (id !== sequence || (dialog.open && data) || paused) return
   if (
     !restore &&
+    !windowChanged &&
     data &&
     data.rows === next.rows &&
     data.blockHash === next.blockHash &&

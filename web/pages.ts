@@ -3,15 +3,18 @@ import { evidence, summary } from '../src/ranking.ts'
 import { scan, scope } from './bridge.ts'
 import { interval } from './providers.ts'
 
-const reports = new Map<number, Promise<Report>>()
+let reports = new Map<number, Report>()
+const recorded = new Map<number, Report>()
+let preload = document.documentElement.hasAttribute('data-history')
 // This small, dated recording is only for the first screen. It is never
 // appended to the worker's verified history or written to IndexedDB.
 const opening: Page[] = JSON.parse(document.getElementById('opening')!.textContent!)
 const previews = new Map<number, Report>()
-let received = false
+const extent = opening.at(-1)!.end - opening[0]!.start + 1
 let retrying = false
 function preview(seconds: number): Report {
-  let report = previews.get(seconds)
+  const span = Math.min(seconds, extent)
+  let report = previews.get(span)
   if (!report) {
     report = {
       ...summary(opening, seconds, true),
@@ -20,9 +23,13 @@ function preview(seconds: number): Report {
       hits: [],
       rule: { ...defaultRule },
     }
-    previews.set(seconds, report)
+    previews.set(span, report)
   }
-  return { ...report, opening: !navigator.onLine ? 'offline' : retrying ? 'retrying' : 'connecting' }
+  return {
+    ...report,
+    seconds,
+    opening: !navigator.onLine ? 'offline' : retrying ? 'retrying' : 'connecting',
+  }
 }
 let reading = false
 let reconnecting = !navigator.onLine
@@ -36,9 +43,19 @@ async function read() {
   try {
     const update = async () => {
       if (document.hidden || !navigator.onLine) return interval
-      const { delay, hasBlock } = await scan({ kind: 'update' })
-      received ||= hasBlock
-      retrying = !hasBlock
+      if (preload) {
+        preload = false
+        void scan({ kind: 'preload' })
+          .then((rows) => {
+            for (const report of rows) recorded.set(report.seconds, report)
+            if (rows.length) notify()
+          })
+          .catch(() => {})
+      }
+      const { delay, reports: next } = await scan({ kind: 'update' })
+      reports = new Map(next.map((r) => [r.seconds, r]))
+      retrying = !next.length
+      blocked = false
       return delay
     }
     let delay: number
@@ -50,7 +67,6 @@ async function read() {
       // A blocked Web Locks API must not block reading public data.
       delay = await update()
     }
-    reports.clear()
     reconnecting = !navigator.onLine
     notify()
     if (!document.hidden && navigator.onLine) timer = window.setTimeout(read, delay)
@@ -74,8 +90,6 @@ window.addEventListener('offline', wake)
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) wake()
 })
-void read()
-
 // Installation runs alongside the live scan. The first screen and live feed
 // also work in browsers that disallow persistent storage.
 async function enableCache() {
@@ -87,20 +101,53 @@ async function enableCache() {
 }
 void enableCache()
 
-export async function pools(seconds: number, current?: Report) {
-  if (!received || current?.opening) return preview(seconds)
-  const online = navigator.onLine && !reconnecting
-  // Coalesce interactions for the same window. A late reply cannot repopulate
-  // a cache cleared by a newer scan.
-  let pending = reports.get(seconds)
-  if (!pending) {
-    pending = scan({ kind: 'report', seconds, online: true })
-    reports.set(seconds, pending)
-    pending.catch(() => {
-      if (reports.get(seconds) === pending) reports.delete(seconds)
-    })
+let filling = false
+let blocked = false
+void read()
+
+async function extend(seconds: number) {
+  if (filling || blocked || document.hidden || !navigator.onLine) return
+  filling = true
+  let next: Report[] = []
+  try {
+    next = await scan({ kind: 'history', seconds })
+  } catch {
+    // The next successful live update can retry without hiding existing prices.
+  } finally {
+    filling = false
   }
-  const value = await pending
+  if (!next.length) {
+    blocked = true
+    return
+  }
+  reports = new Map(next.map((r) => [r.seconds, r]))
+  notify()
+}
+
+export async function pools(seconds: number, current?: Report) {
+  const value = reports.get(seconds)
+  const online = navigator.onLine && !reconnecting
+  const target = Math.max(300, seconds)
+  if (online && !current && value?.mode === 'live' && value.availableSeconds <= target)
+    void extend(target)
+
+  // Keep the entire selected period visible while fetching the gap up to
+  // the live block. Show the archive's own timestamp and never call it Live.
+  const snapshot = recorded.get(seconds)
+  if (
+    snapshot &&
+    (current?.archived ||
+      (!current &&
+        (!value || (value.availableSeconds <= seconds && snapshot.block <= value.block)) &&
+        snapshot.end <= Date.now() / 1000 + 5 &&
+        snapshot.end > Date.now() / 1000 - 3600))
+  ) {
+    return {
+      ...snapshot,
+      opening: !online ? 'offline' : retrying || value?.mode === 'stale' ? 'retrying' : 'connecting',
+    }
+  }
+  if (!value || current?.opening) return preview(seconds)
   if (!online) return { ...value, mode: 'stale' as const }
   if (value.mode === 'live' && Math.abs(Date.now() / 1000 - value.end) > 45)
     return { ...value, mode: 'syncing' as const }
@@ -108,7 +155,7 @@ export async function pools(seconds: number, current?: Report) {
 }
 
 export async function swaps(id: string, d: Report) {
-  const { seconds, block, blockHash, end } = d
-  if (d.opening) return evidence(opening, id, seconds, end, block)
-  return scan({ kind: 'swaps', pool: id, at: { seconds, block, blockHash, end } })
+  const { seconds, block, blockHash, end, from, archived } = d
+  if (d.opening && !archived) return evidence(opening, id, seconds, end, block)
+  return scan({ kind: 'swaps', pool: id, at: { seconds, block, blockHash, end, from, archived } })
 }

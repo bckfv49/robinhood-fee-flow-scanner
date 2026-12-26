@@ -28,6 +28,7 @@ function valid(p: Page) {
     !numeric(p.eth) ||
     !Number.isSafeInteger(p.excluded) ||
     !Number.isSafeInteger(p.unpriced) ||
+    (p.parent !== undefined && !hash(p.parent)) ||
     !hash(p.hash)
   )
     return false
@@ -79,6 +80,20 @@ function valid(p: Page) {
   })
 }
 
+// A downloaded range can only extend an already verified suffix. Check
+// every boundary including equal timestamps on consecutive blocks.
+export function linked(older: Page, newer: Page) {
+  return older.to + 1 === newer.from && older.hash === newer.parent && older.end <= newer.start
+}
+
+export function validArchive(pages: Page[]) {
+  return (
+    Array.isArray(pages) &&
+    pages.length > 0 &&
+    pages.every((p, i) => valid(p) && !!p.parent && (i === 0 || linked(pages[i - 1]!, p)))
+  )
+}
+
 // Walk backward from the newest head. An older tab may have used different batch boundaries.
 export function contiguous(batches: Batch[], after: number, tip: number, now: number) {
   if (!batches.length) return []
@@ -99,7 +114,7 @@ export function contiguous(batches: Batch[], after: number, tip: number, now: nu
     if (p.from <= after || p.end < now - historySeconds || !valid(p)) break
     result.push(p)
     const prev: Batch | undefined = byEnd.get(p.from - 1)
-    if (!prev || last.parent !== prev.page.hash || prev.page.end > p.start) break
+    if (!prev || (p.parent ?? last.parent) !== prev.page.hash || prev.page.end > p.start) break
     last = prev
   }
   return result.reverse()

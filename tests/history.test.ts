@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { gzipSync } from 'node:zlib'
+import { fetchBatch, Reorg } from '../src/chain.ts'
+import type { Hex, Page, Pool, Swap } from '../src/model.ts'
+import { windows, native, usdG } from '../src/model.ts'
+import { BrowserFeed, confirmations, endpoints } from '../web/feed.ts'
+import { contiguous, validArchive, type Batch } from '../web/history.ts'
+
+const hex = (n: number) => ('0x' + n.toString(16).padStart(64, '0')) as Hex
+const pool: Pool = {
+  id: hex(7),
+  version: 4,
+  fee: 500,
+  assets: [
+    { address: native, symbol: 'ETH' },
+    { address: usdG, symbol: 'USDG' },
+  ],
+}
+const tip = Math.floor(Date.now() / 1000) - 3
+function page(from: number, to: number): Page {
+  const swaps: Swap[] = []
+  for (let block = from; block <= to; block++) {
+    swaps.push({
+      pool: pool.id,
+      block,
+      hash: hex(block),
+      time: block,
+      log: 0,
+      input: 0,
+      depth: 2000,
+      lp: 0.5,
+      bps: 1,
+      fee: 500,
+      protocol: 0,
+      volume: 1000,
+    })
+  }
+  return {
+    from,
+    to,
+    parent: hex(from - 1),
+    hash: hex(to),
+    start: from,
+    end: to,
+    pools: [pool],
+    swaps,
+    eth: 2000,
+    excluded: 0,
+    unpriced: 0,
+  }
+}
+
+function setup() {
+  const cache = new Map<number, Batch>()
+  const scans: [number, number][] = []
+  const state = { tip, fork: false, wrongParent: false, hold: Promise.resolve(), offline: false }
+  const create = () =>
+    new BrowserFeed(
+      (url) => ({
+        async connect() {
+          if (state.offline && url === endpoints[1]) throw Error('Offline')
+        },
+        async height() {
+          return state.tip + confirmations
+        },
+        async header(n) {
+          return { time: n, hash: hex(n), parent: hex(n - 1) }
+        },
+        async scan(from, to) {
+          scans.push([from, to])
+          if (to < tip) await state.hold
+          else if (state.fork) throw new Reorg()
+          const batch = page(from, to)
+          if (state.wrongParent && to < tip) batch.hash = hex(0)
+          return batch
+        },
+      }),
+      {
+        async load(after) {
+          return [...cache.values()]
+            .filter((b) => b.page.to > after)
+            .sort((a, b) => a.page.to - b.page.to)
+        },
+        async save(batch) {
+          cache.set(batch.page.to, batch)
+        },
+      },
+    )
+  return { feed: create(), create, scans, state }
+}
+
+test('backfill keeps live updates independent, freezes open details and persists all four windows', async () => {
+  const { feed, state, scans, create } = setup()
+  await feed.update()
+  const before = feed.report(3600, true)
+  assert.equal(before.rows, feed.report(300, true).rows)
+  let release!: () => void
+  state.hold = new Promise((resolve) => {
+    release = resolve
+  })
+  const pending = feed.extend(3600)
+  assert.equal(pending, feed.extend(3600))
+  state.tip += 10
+  await feed.update()
+  assert.equal(feed.report(3600, true).block, state.tip)
+  release()
+  assert.equal(await pending, true)
+  assert.equal(feed.swaps(pool.id, before).length, 96)
+  const count = scans.length
+  const restored = create()
+  await restored.update()
+  for (const seconds of windows) {
+    const data = feed.report(seconds, true)
+    assert.equal(data.end - data.start + 1, seconds)
+    assert.equal(data.rows[0]!.swaps, seconds)
+    assert.equal(data.rows[0]!.volume, seconds * 1000)
+    assert.equal(feed.swaps(pool.id, data).length, seconds)
+    assert.deepEqual(restored.report(seconds, true).rows, data.rows)
+  }
+  assert.equal(scans.length, count)
+})
+
+test('mismatched and late ranges never extend a new fork', async () => {
+  const { feed, state } = setup()
+  await feed.update()
+  state.wrongParent = true
+  assert.equal(await feed.extend(3600), false)
+  assert.equal(feed.report(3600, true).availableSeconds, 96)
+  state.wrongParent = false
+  let release!: () => void
+  state.hold = new Promise((resolve) => {
+    release = resolve
+  })
+  const pending = feed.extend(3600)
+  state.fork = true
+  state.tip++
+  await feed.update()
+  release()
+  assert.equal(await pending, false)
+  assert.equal(feed.hasBlock, false)
+})
+
+test('a verified archive needs only the missing blocks, never a repeated download', async (t) => {
+  const { feed, scans, create } = setup()
+  const older = page(tip - 3900, tip - 181)
+  const newer = page(tip - 180, tip - 120)
+  assert.equal(validArchive([older, { ...newer, parent: hex(0) }]), false)
+  assert.equal(validArchive([older, { ...newer, from: newer.from + 1 }]), false)
+  assert.equal(contiguous([{ page: older }, { page: newer }], 0, tip, tip).length, 2)
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(gzipSync(JSON.stringify([older, newer]))),
+  )
+  await Promise.all([feed.preload(), feed.update()])
+  assert.equal(await feed.extend(3600), true)
+  assert.deepEqual(scans, [
+    [tip - 95, tip],
+    [tip - 119, tip - 96],
+  ])
+  assert.equal(feed.report(3600, true).rows[0]!.swaps, 3600)
+  const restored = create()
+  await Promise.all([restored.preload(), restored.update()])
+  assert.equal(request.mock.callCount(), 1)
+  assert.equal(restored.report(3600, true).rows[0]!.swaps, 3600)
+})
+
+test('a one-item RPC response is matched by ID and multi-call batches stay intact', async (t) => {
+  let reply: unknown = { id: 1, result: 'ok' }
+  const requests: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)))
+    return Response.json(reply)
+  })
+  const one = { id: 1, method: 'eth_chainId' }
+  const many = [one, { id: 2, method: 'eth_blockNumber' }]
+  const send = (calls: unknown[]) => fetchBatch(endpoints[0], { body: JSON.stringify(calls) })
+  assert.deepEqual(await (await send([one])).json(), [reply])
+  reply = { id: 2, result: 'wrong' }
+  await assert.rejects(send([one]), /Unexpected RPC response/)
+  reply = [
+    { id: 1, result: 'ok' },
+    { id: 2, result: 'ok' },
+  ]
+  assert.deepEqual(await (await send(many)).json(), reply)
+  assert.deepEqual(requests, [one, one, many])
+})

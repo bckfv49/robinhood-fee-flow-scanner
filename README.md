@@ -27,6 +27,10 @@ The browser checks for updates in the background. It verifies the page and its a
 
 GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. If both providers fail, it retries with 120 blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
 
+**1m, 5m, 15m and 1h** use four reports calculated together from the same blocks. Switching between prepared periods works even when an RPC request stalls. While the latest blocks are loading, a full period can appear as **Snapshot** with its own UTC timestamp. **Live** uses the verified chain head shown beside it.
+
+The hourly archive downloads separately from the opening screen. The scanner fetches missing blocks and checks parent hashes before joining the two ranges. When no recent archive is available, the browser reads older blocks directly, starting with five minutes and extending the range on demand. Public rate limits can slow this step.
+
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
 The scanner reads blocks and calculates fees in a Web Worker so you can keep using the table during updates. If the browser blocks workers, the same scanner runs in the tab.
@@ -55,6 +59,7 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | `npm start` | Index live swaps and serve the dashboard |
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
 | `npm run pages` | Render the first screen in Chrome or Chromium using the bundled recording, then write the site to `dist/pages/` |
+| `node scripts/history.ts` | Prepare an optional compressed hour of linked swaps before capturing the opening screen |
 | `node scripts/opening.ts` followed by `npm run pages -- --fresh` | Build with a recent public snapshot without replacing the example recording |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |

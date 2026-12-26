@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
 import type { Page } from '../src/model.ts'
 import { prerender } from './prerender.ts'
+import { validArchive } from '../web/history.ts'
 import { cacheScript } from './cache.ts'
 import { select, defaultView } from '../web/selection.ts'
 import { reportHTML } from '../web/report.ts'
@@ -59,6 +60,20 @@ const report = replay(recording, 300)
 const opening: Page[] = process.argv.includes('--fresh')
   ? JSON.parse(await readFile('dist/opening.json', 'utf8'))
   : recording.slice(-4)
+// The optional archive loads on the worker, separately from the first paint.
+let archive = false
+if (process.argv.includes('--fresh')) {
+  const packed = await readFile('dist/history.json.gz').catch(() => undefined)
+  if (packed) {
+    const pages: Page[] = JSON.parse(gunzipSync(packed).toString())
+    const end = pages.at(-1)!.end
+    if (!validArchive(pages) || end - pages[0]!.start < 3600) throw Error('Invalid hourly archive')
+    if (Math.abs(end - opening.at(-1)!.end) < 3600) {
+      await writeFile(dir + '/history.json.gz', packed)
+      archive = true
+    }
+  }
+}
 // Keep the visible screen first in the response. Escape markup in token names
 // even though this is a non-executable JSON data block.
 const payload = JSON.stringify(opening).replaceAll('<', '\\u003c')
@@ -71,6 +86,7 @@ const html = (await readFile('web/index.html', 'utf8'))
   .replace('/app.js', asset('.js'))
   .replace(/<link rel="stylesheet"[^>]+>/, () => '<style>' + styles + '</style>')
   .replace('/geist.woff2', asset('.woff2'))
+  .replace('<html lang="en">', archive ? '<html lang="en" data-history>' : '<html lang="en">')
   .replace('<head>', '<head>\n    <link rel="preconnect" href="' + endpoints[0] + '" crossorigin />')
   .replace('<title>', '<meta name="referrer" content="no-referrer" />\n    <title>')
   .replace(

@@ -1,3 +1,4 @@
+import { Backfill } from './backfill.ts'
 import { Reader, Reorg } from '../src/chain.ts'
 import { defaultRule, historySeconds, type Report, type Page } from '../src/model.ts'
 import { contiguous, type Batch, type HistoryStore } from './history.ts'
@@ -33,11 +34,14 @@ export class BrowserFeed {
   private lastSource = 0
   private inFlight: Promise<number> | undefined
 
+  private history: Backfill
+  private extending?: Promise<boolean>
   private storage?: HistoryStore
   private reports = new Map<number, ReturnType<typeof summary>>()
 
   constructor(makeReader?: (endpoint: string) => Chain, storage?: HistoryStore) {
     this.storage = storage
+    this.history = new Backfill(makeReader)
     // Fail over promptly at startup. On a slow network allow longer requests
     // after both nodes have been tried or when resuming an existing history.
     this.makeReader =
@@ -56,6 +60,47 @@ export class BrowserFeed {
         this.inFlight = undefined
       })
     return this.inFlight
+  }
+
+  private initial?: Promise<Batch[]>
+
+  async preload() {
+    // Share the initial database read with the live poll. A returning visitor
+    // with an hour already on disk doesn't need another archive download.
+    const cached = await (this.initial ??= this.load())
+    const last = cached.at(-1)?.page
+    if (last && last.end - cached[0]!.page.start >= 3600 && last.end >= Date.now() / 1000 - 180)
+      return []
+    return this.history.preload()
+  }
+
+  extend(seconds: number) {
+    if (!this.extending)
+      this.extending = this.prepend(seconds).finally(() => {
+        this.extending = undefined
+      })
+    return this.extending
+  }
+
+  private async prepend(seconds: number) {
+    const first = this.pages[0]
+    if (!first || this.failures) return false
+    const older = await this.history.previous(this.pages, seconds)
+    // A concurrent live scan can append data or replace the entire chain.
+    if (!older.length || first !== this.pages[0]) return false
+    const boundary = older.at(-1)!
+    this.pages.unshift(...older)
+    this.trim()
+    // Storage is a convenience. Never hold a completed chart behind disk I/O.
+    if (this.storage) {
+      const storage = this.storage
+      const batches = older.map((page) => ({ page, parent: page.parent }))
+      if (!first.parent) batches.push({ page: first, parent: boundary.hash })
+      void Promise.all(batches.map((batch) => storage.save(batch))).catch(() => {
+        this.storage = undefined
+      })
+    }
+    return true
   }
 
   private async load(): Promise<Batch[]> {
@@ -138,7 +183,9 @@ export class BrowserFeed {
   private async read() {
     const started = Date.now()
     try {
-      const [{ reader, provider, head }, cached] = await Promise.all([this.tip(), this.load()])
+      const stored = this.initial ?? this.load()
+      this.initial = undefined
+      const [{ reader, provider, head }, cached] = await Promise.all([this.tip(), stored])
       this.provider = provider
       this.reader = reader
       this.ready = true
@@ -167,7 +214,7 @@ export class BrowserFeed {
       if (this.storage) {
         try {
           await withTimeout(
-            this.storage.save({ page: next, parent: resume ? previous.hash : undefined }),
+            this.storage.save({ page: next, parent: resume ? previous.hash : next.parent }),
           )
         } catch {
           this.storage = undefined
@@ -200,13 +247,17 @@ export class BrowserFeed {
   report(seconds: number, online: boolean, now = Math.floor(Date.now() / 1000)): Report {
     const head = this.pages.at(-1)
     const outdated = head && (now - head.end > 45 || head.end - now > 45)
-    let data = this.reports.get(seconds)
+    // With less history than the selected span, all longer windows have
+    // identical rows, bucket boundaries and comparison availability.
+    const span = head ? Math.min(seconds, head.end - this.pages[0]!.start + 1) : 0
+    let data = this.reports.get(span)
     if (!data) {
       data = summary(this.pages, seconds, true)
-      this.reports.set(seconds, data)
+      this.reports.set(span, data)
     }
     return {
       ...data,
+      seconds,
       mode: !online || this.failures ? 'stale' : !head || outdated ? 'syncing' : 'live',
       webRpc: providers[head ? this.lastSource : this.provider]!,
       telegram: false,
@@ -214,9 +265,16 @@ export class BrowserFeed {
       rule: { ...defaultRule },
     }
   }
-  swaps(id: string, d: Pick<Report, 'seconds' | 'block' | 'end' | 'blockHash'>) {
+  swaps(id: string, d: Pick<Report, 'seconds' | 'block' | 'end' | 'blockHash' | 'from'>) {
     if (!this.pages.some((p) => p.to === d.block && p.end === d.end && p.hash === d.blockHash))
       throw Error('expired')
-    return evidence(this.pages, id, d.seconds, d.end, d.block)
+    // Older pages may have arrived after the user opened a pool.
+    return evidence(
+      this.pages.filter((p) => p.from >= d.from),
+      id,
+      d.seconds,
+      d.end,
+      d.block,
+    )
   }
 }

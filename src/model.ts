@@ -31,6 +31,7 @@ export interface Swap {
 }
 
 export interface Page {
+  parent?: Hex
   from: number
   to: number
   start: number
@@ -92,6 +93,7 @@ export interface Hit {
 }
 
 export interface Report {
+  archived?: boolean
   opening?: 'connecting' | 'retrying' | 'offline'
   webRpc?: string
   mode: 'replay' | 'live' | 'syncing' | 'stale'
