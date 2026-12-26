@@ -21,7 +21,7 @@ Find out which Uniswap pools earned the most fees relative to their active liqui
 
 The first page includes a chart, pool rankings and the underlying swaps. **Snapshot** shows when those trades happened in UTC and how much time they cover. You can search, inspect transactions and export a report while the browser connects. **Live** appears after the scanner verifies network data. An open detail panel keeps its original values until you close it.
 
-GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
+GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. If both providers fail, it retries with 120 blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
 
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
