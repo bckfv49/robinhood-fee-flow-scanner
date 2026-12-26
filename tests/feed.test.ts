@@ -7,7 +7,7 @@ import { BrowserFeed, confirmations, endpoints } from '../web/feed.ts'
 
 const hex = (n: number) => ('0x' + n.toString(16).padStart(64, '0')) as Hex
 function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<void>) {
-  const state = { height: 1000, down: false, fork: false }
+  const state = { height: 1000, down: false, fork: false, scanFailure: false }
   const reads: string[] = []
   const calls: [number, number, string | undefined][] = []
   const feed = new BrowserFeed(
@@ -27,6 +27,7 @@ function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<voi
       async scan(from, to, parent) {
         calls.push([from, to, parent])
         if (state.fork) throw new Reorg()
+        if (state.scanFailure) throw Error('Could not fetch logs')
         const page: Page = {
           from,
           to,
@@ -100,6 +101,23 @@ test('a failed chain check cannot win with a fast height response', async () => 
   assert.deepEqual(reads, [...endpoints])
   assert.equal(feed.report(60, true, 1000).webRpc, 'Robinhood')
   assert.equal(calls.length, 1)
+})
+
+test('startup retries failed scans promptly and backs off during a sustained outage', async () => {
+  const { feed, state, reads } = scenario()
+  state.scanFailure = true
+  const delays = []
+  for (let i = 0; i < 9; i++) delays.push(await feed.update())
+  assert.deepEqual(delays, [500, 1500, 3000, 6000, 12000, 24000, 48000, 60000, 60000])
+  assert.deepEqual(reads.slice(0, 3), [endpoints[0], endpoints[1], endpoints[0]])
+  assert.equal(feed.report(60, true, 1000).block, 0)
+  state.scanFailure = false
+  await feed.update()
+  assert.equal(feed.report(60, true, 1000).mode, 'live')
+  state.height += 40
+  state.scanFailure = true
+  assert.equal(await feed.update(), 1500)
+  assert.equal(feed.report(60, true, 1040).block, 1000)
 })
 
 test('the last verified report survives an outage and recovers via a checked backup', async () => {

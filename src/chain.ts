@@ -86,16 +86,18 @@ export class Reader {
   forks = new Set<Hex>()
   symbols = new Map<Hex, string>([[native, 'ETH']])
   private readonly compact: boolean
-  constructor(url?: string, compact = false) {
+  constructor(url?: string, compact = false, timeout = compact ? 8500 : 20000) {
     this.compact = compact
     this.client = createClient({
       chain: robinhood,
       cacheTime: 0,
       batch: { multicall: { batchSize: 4096, wait: 4 } },
       transport: http(url, {
-        timeout: compact ? 8500 : 20000,
-        retryCount: compact ? 1 : 4,
-        retryDelay: compact ? 600 : 1200,
+        timeout,
+        // BrowserFeed retries on a different node. Retrying here as well can
+        // keep a cold tab waiting on the same stalled connection twice.
+        retryCount: compact ? 0 : 4,
+        retryDelay: 1200,
         batch: { batchSize: 40, wait: 8 },
         ...(compact
           ? ({ fetchOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } } as const)

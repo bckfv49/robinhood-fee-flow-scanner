@@ -6,7 +6,8 @@ import { endpoints, confirmations } from '../web/feed.ts'
 
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
 try {
-  const p = await browser.newPage()
+  const context = await browser.newContext()
+  const p = await context.newPage()
   const url = 'https://demo.example/robinhood-fee-flow-scanner/'
   const failures: string[] = []
   p.on('pageerror', (error) => failures.push(error.message))
@@ -28,6 +29,8 @@ try {
     0,
   ])
   const calls: string[] = []
+  const scanAttempts: string[] = []
+  let interruptLogs = false
   function rpc({ id, method, params }: { id: number; method: string; params: unknown[] }) {
     calls.push(method)
     let result: unknown
@@ -51,7 +54,7 @@ try {
     } else throw Error('Unexpected request ' + method)
     return { jsonrpc: '2.0', id, result }
   }
-  await p.context().route('**/*', async (route) => {
+  await context.route('**/*', async (route) => {
     const r = route.request()
     const address = r.url()
     if (address.startsWith(url)) {
@@ -74,6 +77,14 @@ try {
     }
     if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
     const body = r.postDataJSON()
+    if (
+      interruptLogs &&
+      (Array.isArray(body) ? body : [body]).some((item) => item.method === 'eth_getLogs')
+    ) {
+      scanAttempts.push(host)
+      if (scanAttempts.length === 1) return // Wait for the scanner's own timeout.
+      if (scanAttempts.length === 2) return route.abort('timedout')
+    }
     return route.fulfill({ headers, json: Array.isArray(body) ? body.map(rpc) : rpc(body) })
   })
   await p.clock.install()
@@ -167,6 +178,16 @@ try {
     )
   }
   assert.equal(calls.length, requests)
+  // A node can answer the chain check and then stall on logs. Use a fresh
+  // history and interrupt the first scan on both nodes, in turn.
+  interruptLogs = true
+  const cold = await context.newPage()
+  cold.on('pageerror', (error) => failures.push(error.message))
+  await cold.goto(url + 'index.html')
+  await cold.waitForSelector('#status .live', { timeout: 10000 })
+  assert.deepEqual(scanAttempts, [endpoints[0], endpoints[1], endpoints[0]])
+  assert.equal(await cold.locator('#status .block').textContent(), 'Block 1,150')
+  await cold.close()
   assert.deepEqual(failures, [])
   console.log(
     'Pages build, worker and fallback, mocked RPC polling, pause, verified cache, offline recovery and recording passed',

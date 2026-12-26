@@ -36,13 +36,14 @@ export class BrowserFeed {
   private storage?: HistoryStore
   private reports = new Map<number, ReturnType<typeof summary>>()
 
-  constructor(
-    makeReader: (endpoint: string) => Chain = (url) => new Reader(url, true),
-    storage?: HistoryStore,
-  ) {
+  constructor(makeReader?: (endpoint: string) => Chain, storage?: HistoryStore) {
     this.storage = storage
-    this.makeReader = makeReader
-    this.reader = makeReader(endpoints[0])
+    // Fail over promptly at startup. On a slow network allow longer requests
+    // after both nodes have been tried or when resuming an existing history.
+    this.makeReader =
+      makeReader ??
+      ((url) => new Reader(url, true, this.pages.length || this.failures >= 2 ? 8500 : 4000))
+    this.reader = this.makeReader(endpoints[0])
   }
 
   update() {
@@ -186,6 +187,8 @@ export class BrowserFeed {
       this.provider = (this.provider + 1) % endpoints.length
       this.reader = this.makeReader(endpoints[this.provider]!)
       this.size = Math.max(16, Math.floor(this.size / 2))
+      if (!this.pages.length)
+        return this.failures === 1 ? 500 : Math.min(60000, 1500 * 2 ** Math.min(6, this.failures - 2))
       return this.failures === 1 ? 1500 : Math.min(60000, interval * 2 ** Math.min(3, this.failures - 2))
     }
   }
