@@ -21,6 +21,10 @@ Find out which Uniswap pools earned the most fees relative to their active liqui
 
 The first page includes a chart, pool rankings and the underlying swaps. **Snapshot** shows when those trades happened in UTC and how much time they cover. You can search, inspect transactions and export a report while the browser connects. **Live** appears after the scanner verifies network data. An open detail panel keeps its original values until you close it.
 
+After one successful online visit, browsers that allow storage can reopen the scanner without waiting for GitHub Pages. The saved snapshot, chart, search and trade details work offline. Check the UTC time on **Snapshot** when you return. The scanner requests live blocks as soon as it has a connection. A first visit or a visit after clearing site data still needs GitHub Pages.
+
+The browser checks for updates in the background. It verifies the page and its assets together before switching versions once the previous tabs close. The cache covers only the scanner and its static assets.
+
 GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. If both providers fail, it retries with 120 blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
 
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
@@ -129,7 +133,7 @@ npm run test:ui
 
 If Chrome is installed, set `CHROME_CHANNEL=chrome` for the Pages build and both browser suites to skip the Chromium download. The push workflow tries Chrome first and installs the Playwright headless shell if needed.
 
-The Pages test checks the first screen with scripts and external assets blocked. It then serves the production bundle at a repository subpath, opens a transaction while both providers stall, and checks the switch to live data. It covers automatic refresh, pause, verified history restoration, reconnection, worker fallback and the standalone examples. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
+The Pages test checks the first screen with scripts and external assets blocked. It then serves the production bundle at a repository subpath, opens a transaction while both providers stall, and checks the switch to live data. It covers automatic refresh, pause, verified history restoration, reconnection, worker fallback and the standalone examples. A separate local HTTP test reopens the scanner offline, checks a failed update and verifies a complete upgrade. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 
 For the integration test use a disposable TimescaleDB database with a name ending in `_test` and a test Redis instance. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` and run `npm run test:storage`. The [workflow](.github/workflows/check.yml) creates both services for each run.
 

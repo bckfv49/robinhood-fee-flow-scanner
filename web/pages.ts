@@ -76,6 +76,17 @@ window.addEventListener('pageshow', (e) => {
 })
 void read()
 
+// Installation runs alongside the live scan. The first screen and live feed
+// also work in browsers that disallow persistent storage.
+async function enableCache() {
+  try {
+    await navigator.serviceWorker?.register('./sw.js', { scope: './', updateViaCache: 'none' })
+  } catch {
+    // Sandboxed frames can reject access to the serviceWorker property itself.
+  }
+}
+void enableCache()
+
 export async function pools(seconds: number, current?: Report) {
   if (!received || current?.opening) return preview(seconds)
   const online = navigator.onLine && !reconnecting

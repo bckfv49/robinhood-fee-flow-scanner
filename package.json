@@ -21,7 +21,7 @@
     "format": "prettier --write src web scripts tests",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:pages": "node tests/pages.ts",
+    "test:pages": "node tests/pages.ts && node tests/cache.ts",
     "test:ui": "node scripts/build.ts && node tests/browser.ts"
   },
   "dependencies": {

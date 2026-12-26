@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
 import type { Page } from '../src/model.ts'
 import { prerender } from './prerender.ts'
+import { cacheScript } from './cache.ts'
 import { select, defaultView } from '../web/selection.ts'
 import { reportHTML } from '../web/report.ts'
 import { endpoints } from '../web/providers.ts'
@@ -84,3 +85,5 @@ await Promise.all([
   copyFile('web/mark.svg', dir + '/mark.svg'),
   copyFile('dist/fee-flow.html', dir + '/snapshot.html'),
 ])
+const assets = [asset('.js'), moduleURL, asset('.woff2'), './mark.svg']
+await writeFile(dir + '/sw.js', await cacheScript(dir, initial, assets))

@@ -7,7 +7,10 @@ export async function prerender(html: string, app: string, worker: string, font:
   const base = 'https://scanner.invalid/'
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      serviceWorkers: 'block',
+    })
     const page = await context.newPage()
     const files = new Map<string, { contentType: string; body: string | Buffer }>([
       [base, { contentType: 'text/html; charset=utf-8', body: html }],

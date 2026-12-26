@@ -11,7 +11,9 @@ import { defaultRule, type Page } from '../src/model.ts'
 
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
 try {
-  const context = await browser.newContext()
+  // The worker cache has its own real HTTP test. Always exercise the network
+  // paths and IndexedDB recovery here, including when registration is blocked.
+  const context = await browser.newContext({ serviceWorkers: 'block' })
   const p = await context.newPage()
   const url = 'https://demo.example/robinhood-fee-flow-scanner/'
   const failures: string[] = []
@@ -184,7 +186,14 @@ try {
   await p.context().setOffline(false)
   await p.waitForFunction(() => document.querySelector('.block')?.textContent === 'Block 1,150')
   // Embedders can block workers. The same scanner must still work without one.
-  await p.addInitScript(() => Object.defineProperty(window, 'Worker', { value: undefined }))
+  await p.addInitScript(() => {
+    Object.defineProperty(window, 'Worker', { value: undefined })
+    Object.defineProperty(navigator, 'serviceWorker', {
+      get() {
+        throw new DOMException('Storage blocked', 'SecurityError')
+      },
+    })
+  })
   await p.reload()
   await p.waitForSelector('#status .live')
   assert.equal(await block(), 'Block 1,150')
