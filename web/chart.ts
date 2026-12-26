@@ -117,6 +117,8 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
   const times = Array.from({ length: count + 1 }, (_, i) => {
     const j = i / count
     const t = Math.max(report.start, Math.round(start + step * (first + j * n)))
+    // The left edge and the first bucket can fall in the same second.
+    if (i > 0 && t === report.start) return ''
     return `<text x="${x(j * n)}" y="${h - 4}" text-anchor="${i === 0 ? 'start' : i === count ? 'end' : 'middle'}">${clock(t)}</text>`
   }).join('')
   // Group the bars by color so even a full window only needs two SVG paths.

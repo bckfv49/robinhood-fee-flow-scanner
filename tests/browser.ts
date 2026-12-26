@@ -1,6 +1,6 @@
 import type { Report, Swap } from '../src/model.ts'
 import { defaultView, select } from '../web/selection.ts'
-import { integer, money, percent } from '../web/format.ts'
+import { clock, integer, money, percent } from '../web/format.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -374,6 +374,25 @@ try {
     assert.equal((await fetch(base + '/api/swaps?id=foo')).status, 400)
     assert.equal((await fetch(base + '/.env')).status, 404)
     assert.equal((await fetch(base + '/api/pools', { method: 'POST' })).status, 405)
+    // A reduced first batch after failover may cover only seven seconds.
+    const short = await context.newPage()
+    const row = active[0]!
+    const first = {
+      ...poolReport,
+      mode: 'live',
+      start: poolReport.end - 6,
+      availableSeconds: 7,
+      bucketSeconds: 1,
+      rows: [{ ...row, series: [[59, row.lp, row.volume, row.swaps, row.bps]] }],
+    }
+    await short.route('**/api/pools?*', (route) => route.fulfill({ json: first }))
+    await short.goto(base)
+    await short.waitForSelector('#chart svg')
+    const labels = (await short.locator('#chart text').allTextContents()).filter((s) => s.includes(':'))
+    assert.equal(labels[0], clock(first.start))
+    assert.equal(labels.at(-1), clock(first.end))
+    assert.deepEqual(labels, [...new Set(labels)])
+    await short.close()
     const standalone = process.env.STANDALONE
     if (standalone) {
       await context.setOffline(true)
