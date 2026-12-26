@@ -51,21 +51,21 @@ jobs:
           else
             npx playwright install --with-deps --only-shell chromium
           fi
-      - name: Prepare the hourly history archive
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        continue-on-error: true
-        run: node scripts/history.ts
       - name: Capture the opening snapshot
         id: opening
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: node scripts/opening.ts
+      - name: Prepare the hourly history archive
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/history.ts
       - name: Build Pages with a dated recording when RPC is unavailable
         run: |
           if [[ "${{ steps.opening.outcome }}" == "success" ]]; then
             npm run pages -- --fresh
           else
-            npm run pages
+            npm run pages -- --archive
           fi
       - run: npm run test:pages
       - run: npm run test:ui
@@ -112,8 +112,8 @@ jobs:
         id: opening
         run: |
           npm ci --ignore-scripts
-          node scripts/history.ts --reuse || echo "History will load directly from the RPC provider."
           if node scripts/opening.ts; then
+            node scripts/history.ts --reuse || echo "History will load directly from the RPC provider."
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "No verified update. Keeping the last published page."

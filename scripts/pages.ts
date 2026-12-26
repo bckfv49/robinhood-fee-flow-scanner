@@ -62,13 +62,15 @@ const opening: Page[] = process.argv.includes('--fresh')
   : recording.slice(-4)
 // The optional archive loads on the worker, separately from the first paint.
 let archive = false
-if (process.argv.includes('--fresh')) {
+if (process.argv.includes('--fresh') || process.argv.includes('--archive')) {
   const packed = await readFile('dist/history.json.gz').catch(() => undefined)
   if (packed) {
     const pages: Page[] = JSON.parse(gunzipSync(packed).toString())
     const end = pages.at(-1)!.end
     if (!validArchive(pages) || end - pages[0]!.start < 3600) throw Error('Invalid hourly archive')
-    if (Math.abs(end - opening.at(-1)!.end) < 3600) {
+    // A verified hour is still useful if the smaller opening capture failed.
+    const reference = process.argv.includes('--fresh') ? opening.at(-1)!.end : Date.now() / 1000
+    if (Math.abs(end - reference) < 3600) {
       await writeFile(dir + '/history.json.gz', packed)
       archive = true
     }

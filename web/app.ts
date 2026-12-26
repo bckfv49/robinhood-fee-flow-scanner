@@ -530,7 +530,8 @@ document.addEventListener('click', (e) => {
     if (Number(d.window) === data?.seconds && seconds === data.seconds) return
     paused = false
     seconds = Number(d.window)
-    choose('window', seconds)
+    // Commit the active button and its values in the same render, even
+    // when the self-hosted API returns a different window asynchronously.
     view.page = 0
     void refresh(true)
   }

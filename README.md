@@ -59,7 +59,7 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | `npm start` | Index live swaps and serve the dashboard |
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
 | `npm run pages` | Render the first screen in Chrome or Chromium using the bundled recording, then write the site to `dist/pages/` |
-| `node scripts/history.ts` | Prepare an optional compressed hour of linked swaps before capturing the opening screen |
+| `node scripts/history.ts` | Prepare an optional compressed hour of linked swaps before building Pages |
 | `node scripts/opening.ts` followed by `npm run pages -- --fresh` | Build with a recent public snapshot without replacing the example recording |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |
