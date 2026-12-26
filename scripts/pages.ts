@@ -1,5 +1,7 @@
 import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
+import type { Page } from '../src/model.ts'
+import { prerender } from './prerender.ts'
 import { select, defaultView } from '../web/selection.ts'
 import { reportHTML } from '../web/report.ts'
 import { endpoints } from '../web/providers.ts'
@@ -51,19 +53,32 @@ const asset = (extension: string) => {
   return './' + basename(path)
 }
 const mark = 'data:image/svg+xml;base64,' + (await readFile('web/mark.svg')).toString('base64')
-const report = replay(JSON.parse(gunzipSync(await readFile('data/mainnet.json.gz')).toString()), 300)
+const recording: Page[] = JSON.parse(gunzipSync(await readFile('data/mainnet.json.gz')).toString())
+const report = replay(recording, 300)
+const opening: Page[] = process.argv.includes('--fresh')
+  ? JSON.parse(await readFile('dist/opening.json', 'utf8'))
+  : recording.slice(-4)
+// Keep the visible screen first in the response. Escape markup in token names
+// even though this is a non-executable JSON data block.
+const payload = JSON.stringify(opening).replaceAll('<', '\\u003c')
+const styles = await readFile(dir + '/' + asset('.css'), 'utf8')
 const view = defaultView()
 const html = (await readFile('web/index.html', 'utf8'))
   .replace('class="brand" href="/"', 'class="brand" href="./"')
   .replace('src="/mark.svg"', 'src="' + mark + '"')
   .replace('href="/mark.svg"', 'href="./mark.svg"')
   .replace('/app.js', asset('.js'))
-  .replace('/app.css', asset('.css'))
+  .replace(/<link rel="stylesheet"[^>]+>/, () => '<style>' + styles + '</style>')
   .replace('/geist.woff2', asset('.woff2'))
   .replace('<head>', '<head>\n    <link rel="preconnect" href="' + endpoints[0] + '" crossorigin />')
   .replace('<title>', '<meta name="referrer" content="no-referrer" />\n    <title>')
+  .replace(
+    '</body>',
+    () => '<script type="application/json" id="opening">' + payload + '</script></body>',
+  )
+const initial = await prerender(html, asset('.js'), moduleURL, asset('.woff2'))
 await Promise.all([
-  writeFile(dir + '/index.html', html),
+  writeFile(dir + '/index.html', initial),
   writeFile(dir + '/report.html', reportHTML(select(report, view), report, view, 0, mark)),
   copyFile('docs/scanner.png', dir + '/scanner.png'),
   copyFile('web/mark.svg', dir + '/mark.svg'),

@@ -19,6 +19,10 @@ Find out which Uniswap pools earned the most fees relative to their active liqui
 
 ## Live on GitHub Pages
 
+The first page includes a chart, pool rankings and the underlying swaps. **Snapshot** shows when those trades happened in UTC and how much time they cover. You can search, inspect transactions and export a report while the browser connects. **Live** appears after the scanner verifies network data. An open detail panel keeps its original values until you close it.
+
+GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
+
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
 The scanner reads blocks and calculates fees in a Web Worker so you can keep using the table during updates. If the browser blocks workers, the same scanner runs in the tab.
@@ -46,7 +50,8 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | --- | --- |
 | `npm start` | Index live swaps and serve the dashboard |
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
-| `npm run pages` | Build the public live scanner plus `snapshot.html` and `report.html` in `dist/pages/` |
+| `npm run pages` | Render the first screen in Chrome or Chromium using the bundled recording, then write the site to `dist/pages/` |
+| `node scripts/opening.ts` followed by `npm run pages -- --fresh` | Build with a recent public snapshot without replacing the example recording |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |
 | `npm run verify:chain` | Compare a recorded USDG swap from each protocol with its original transaction receipt |
@@ -122,9 +127,9 @@ npm run test:pages
 npm run test:ui
 ```
 
-If Chrome is installed, set `CHROME_CHANNEL=chrome` for the two browser suites to use it and skip the Chromium download. The GitHub workflow tries to launch Chrome first and installs the Playwright headless shell if needed.
+If Chrome is installed, set `CHROME_CHANNEL=chrome` for the Pages build and both browser suites to skip the Chromium download. The push workflow tries Chrome first and installs the Playwright headless shell if needed.
 
-The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh, pause, verified history restoration and reconnection. It exercises both worker and fallback modes and checks that the recording and sample report agree without RPC requests. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
+The Pages test checks the first screen with scripts and external assets blocked. It then serves the production bundle at a repository subpath, opens a transaction while both providers stall, and checks the switch to live data. It covers automatic refresh, pause, verified history restoration, reconnection, worker fallback and the standalone examples. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 
 For the integration test use a disposable TimescaleDB database with a name ending in `_test` and a test Redis instance. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` and run `npm run test:storage`. The [workflow](.github/workflows/check.yml) creates both services for each run.
 

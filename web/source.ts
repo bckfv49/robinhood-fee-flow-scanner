@@ -7,7 +7,8 @@ async function read<T>(path: string): Promise<T> {
   return (await response.json()) as T
 }
 
-export const pools = (seconds: number) => read<Report>('/api/pools?seconds=' + seconds)
+export const pools = (seconds: number, _current?: Report) =>
+  read<Report>('/api/pools?seconds=' + seconds)
 export const swaps = (id: string, report: Report) => {
   const params = new URLSearchParams({
     id,

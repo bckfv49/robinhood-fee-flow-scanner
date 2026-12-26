@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { encodeAbiParameters, parseAbiParameters, toHex } from 'viem'
 import { endpoints, confirmations } from '../web/feed.ts'
+import { summary } from '../src/ranking.ts'
+import { aggregate } from '../web/market.ts'
+import { integer, money } from '../web/format.ts'
+import { select, defaultView } from '../web/selection.ts'
+import { defaultRule, type Page } from '../src/model.ts'
 
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
 try {
@@ -87,6 +92,40 @@ try {
     }
     return route.fulfill({ headers, json: Array.isArray(body) ? body.map(rpc) : rpc(body) })
   })
+  // The document alone must be useful, even if scripts and both RPCs stall.
+  const raw = await readFile('dist/pages/index.html', 'utf8')
+  const saved: Page[] = JSON.parse(
+    raw.match(/<script type="application\/json" id="opening">([^<]+)<\/script>/)![1]!,
+  )
+  const report = {
+    ...summary(saved, 300, true),
+    mode: 'replay' as const,
+    hits: [],
+    telegram: false,
+    rule: defaultRule,
+  }
+  const active = select(report, defaultView())
+  const fees = money(aggregate(active, 0).total)
+  const staticPage = await browser.newPage({ javaScriptEnabled: false })
+  await staticPage.route('**/*', (route) =>
+    route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: raw })
+      : route.abort(),
+  )
+  await staticPage.goto(url)
+  assert.equal(await staticPage.innerText('#amount'), fees)
+  assert.equal(await staticPage.innerText('#count'), integer(active.length))
+  assert.equal(await staticPage.innerText('#status .mode'), 'Snapshot')
+  assert.equal(await staticPage.textContent('#status .block'), 'Block ' + integer(report.block))
+  assert.equal(await staticPage.locator('#rows tr').first().getAttribute('data-row'), active[0]!.id)
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await staticPage.setViewportSize({ width, height: 900 })
+    assert.equal(await staticPage.locator('#chart svg:visible').count(), 1)
+    assert.equal(await staticPage.locator('#order').inputValue(), 'bps↓')
+    assert.equal(await staticPage.locator('#order option:checked').textContent(), 'Fee yield ↓')
+    assert.ok(await staticPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await staticPage.close()
   await p.clock.install()
   await p.goto(url)
   await p.waitForSelector('#status .live')
@@ -183,14 +222,42 @@ try {
   interruptLogs = true
   const cold = await context.newPage()
   cold.on('pageerror', (error) => failures.push(error.message))
+  await cold.addInitScript(() => {
+    let updates = 0
+    window.addEventListener('feedchange', () => {
+      document.body.dataset.scans = String(++updates)
+    })
+  })
   await cold.goto(url + 'index.html')
+  await cold.waitForSelector('#connection')
+  assert.equal(await cold.innerText('#amount'), fees)
+  assert.ok(await cold.locator('#pause').isHidden())
+  await cold.locator('#rows .pair').first().click()
+  const transaction = await cold.locator('.trade a').first().getAttribute('href')
+  assert.ok(
+    saved.some((page) =>
+      page.swaps.some((s) => s.pool === active[0]!.id && transaction?.endsWith(s.hash)),
+    ),
+  )
+  // Live scans must not replace the data behind an open drilldown.
+  await cold.waitForFunction(() => Number(document.body.dataset.scans) >= 3, undefined, {
+    timeout: 11000,
+  })
+  assert.equal(await cold.innerText('#status .mode'), 'Snapshot')
+  assert.equal(await cold.innerText('#amount'), fees)
+  await cold.locator('#close').click()
+  await cold.waitForSelector('#status .live', { timeout: 3000 })
+  await cold.locator('[data-window="60"]').click()
+  await cold.waitForSelector('[data-window="60"][aria-pressed=true]')
   await cold.waitForSelector('#status .live', { timeout: 10000 })
+  assert.equal(await cold.locator('[data-window="60"]').getAttribute('aria-pressed'), 'true')
+  assert.ok(await cold.locator('#connection').isHidden())
   assert.deepEqual(scanAttempts, [endpoints[0], endpoints[1], endpoints[0]])
   assert.equal(await cold.locator('#status .block').textContent(), 'Block 1,150')
   await cold.close()
   assert.deepEqual(failures, [])
   console.log(
-    'Pages build, worker and fallback, mocked RPC polling, pause, verified cache, offline recovery and recording passed',
+    'Static snapshot, drilldown, live handoff, worker and fallback, polling, pause, verified cache, offline recovery and recording passed',
   )
 } finally {
   await browser.close()

@@ -106,7 +106,7 @@ function share(options: { pool?: string; comparison?: boolean; axis?: number } =
       : location.origin + location.pathname
   void copy(
     base + '#' + p,
-    paused ? 'Live link copied. Use Report for these exact values.' : 'Link copied',
+    paused || data.opening ? 'Live link copied. Use Report for these exact values.' : 'Link copied',
   )
 }
 function open(title: string, html: string) {
@@ -163,7 +163,12 @@ function pin(id: string) {
 }
 function header(d: Report) {
   const allWindow = $('[data-window="3600"]')
-  const shortRecording = d.mode === 'replay' && d.availableSeconds <= 3600
+  const shortRecording = d.mode === 'replay' && !d.opening && d.availableSeconds <= 3600
+  const connection = $('#connection')
+  connection.hidden = !d.opening
+  connection.textContent = d.opening
+    ? { connecting: 'Connecting…', offline: 'Offline', retrying: 'Retrying…' }[d.opening]
+    : ''
   const full = shortRecording && d.seconds === 3600
   allWindow.textContent = shortRecording ? 'All' : '1h'
   allWindow.title = shortRecording ? 'Full recording' : 'One hour'
@@ -184,6 +189,13 @@ function header(d: Report) {
       ? `<span class="dot">·</span>${d.mode === 'replay' ? date(d.end) + ' ' : ''}${clock(d.end)} UTC<span class="block">Block ${integer(d.block)}</span>`
       : '')
   const partial = d.mode === 'live' && activeDuration(d) < d.seconds
+  if (d.opening) {
+    const duration = document.createElement('span')
+    duration.className = 'duration'
+    duration.textContent = '· ' + period(activeDuration(d))
+    duration.title = 'Time covered by this snapshot'
+    $('#status').append(duration)
+  }
   if (partial) {
     const fill = document.createElement('span')
     fill.className = 'history-fill'
@@ -239,7 +251,7 @@ function header(d: Report) {
     live.textContent = 'Open live scanner'
     note.append(full ? ' · ' : 'Recorded mainnet swaps · ', live)
   }
-  if (partial && !disconnected) note.textContent = ''
+  if ((partial || d.opening) && !disconnected) note.textContent = ''
   if (paused) note.textContent = 'Block ' + integer(d.block) + ' · Scanning continues while paused.'
   note.hidden = !note.textContent
   choose('window', d.seconds)
@@ -563,6 +575,7 @@ function source() {
   open(
     'Robinhood Chain',
     `<p>Uniswap v3 and v4 · Mainnet · Chain ID 4663</p>
+    ${d.opening ? '<p>This snapshot covers ' + period(activeDuration(d)) + ' of recorded swaps. The scanner switches to live blocks when the public RPC responds. Close this panel to see the latest update.</p>' : ''}
     ${line('Source', d.mode === 'replay' ? 'Recorded swaps' : d.webRpc ? 'Public RPC · ' + d.webRpc : 'JSON-RPC')}
     ${d.webRpc ? '<p>This tab reads verified pool contracts and recent swaps directly from public RPC endpoints. It checks for new data about every 12 seconds, 32 blocks behind the chain tip. Updates pause in background tabs. Recent public blocks can be reused after a reload or in another tab. The scanner checks the saved block hash and timestamp first. If saved blocks are unavailable it starts with a short history.</p><p><a class="link" href="./snapshot.html">Explore a recording</a></p>' : ''}
     ${
@@ -699,7 +712,11 @@ async function refresh() {
     data.seconds === next.seconds
   ) {
     // A connectivity change updates status without rebuilding the same market.
-    const changed = disconnected || data.mode !== next.mode || data.webRpc !== next.webRpc
+    const changed =
+      disconnected ||
+      data.mode !== next.mode ||
+      data.webRpc !== next.webRpc ||
+      data.opening !== next.opening
     disconnected = false
     data = next
     if (changed) header(next)
@@ -708,7 +725,7 @@ async function refresh() {
   disconnected = false
   data = next
   render('data')
-  if (restore && data.end) {
+  if (restore && data.end && !data.opening) {
     restore = false
     const pool = params.get('pool')
     if (pool && isPoolId(pool)) detail(pool)
@@ -731,7 +748,7 @@ new ResizeObserver(([entry]) => {
   if (!$('#map').hidden) feeMap($('#map'), visible)
 }).observe($('#chart'))
 dialog.addEventListener('close', () => {
-  if (seconds !== data?.seconds || data?.webRpc) void refresh()
+  if (seconds !== data?.seconds || data?.webRpc || data?.opening) void refresh()
 })
 window.addEventListener('feedchange', () => {
   if (!document.hidden && !dialog.open) void refresh()

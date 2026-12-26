@@ -240,6 +240,26 @@ footer,
 .mode.stale {
   color: #ffb886;
 }
+#connection {
+  color: var(--muted);
+  font-size: 13px;
+}
+#status .duration {
+  white-space: nowrap;
+}
+#chart svg[viewBox] {
+  height: 100%;
+}
+@media (max-width: 600px) {
+  #chart svg[viewBox]:not([data-small]) {
+    display: none;
+  }
+}
+@media (min-width: 600.01px) {
+  #chart svg[data-small] {
+    display: none;
+  }
+}
 .block {
   margin-left: 4px;
   padding-left: 12px;

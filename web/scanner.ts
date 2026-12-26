@@ -9,7 +9,7 @@ export type Request =
   | { kind: 'swaps'; pool: string; at: Snapshot }
 
 export interface Result {
-  update: number
+  update: { delay: number; hasBlock: boolean }
   report: Report
   swaps: Swap[]
 }
@@ -31,7 +31,7 @@ export async function execute({ scope, id, request }: Call): Promise<Reply> {
     feed ??= new BrowserFeed(undefined, browserHistory(scope))
     switch (request.kind) {
       case 'update':
-        return { id, value: await feed.update() }
+        return { id, value: { delay: await feed.update(), hasBlock: feed.hasBlock } }
       case 'report':
         return { id, value: feed.report(request.seconds, request.online) }
       case 'swaps':

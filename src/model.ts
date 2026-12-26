@@ -92,6 +92,7 @@ export interface Hit {
 }
 
 export interface Report {
+  opening?: 'connecting' | 'retrying' | 'offline'
   webRpc?: string
   mode: 'replay' | 'live' | 'syncing' | 'stale'
   telegram: boolean

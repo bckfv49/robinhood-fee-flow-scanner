@@ -46,6 +46,10 @@ export class BrowserFeed {
     this.reader = this.makeReader(endpoints[0])
   }
 
+  get hasBlock() {
+    return this.pages.length > 0
+  }
+
   update() {
     if (!this.inFlight)
       this.inFlight = this.read().finally(() => {

@@ -132,7 +132,7 @@ export function reportHTML(
   const amount = (n: number) => (priced ? money(n) : '—')
   const scanner =
     'https://bckfv49.github.io/robinhood-fee-flow-scanner/' +
-    (d.mode === 'replay' ? 'snapshot.html' : '')
+    (d.mode === 'replay' && !d.opening ? 'snapshot.html' : '')
   const cells = rows
     .map(
       (r) => `<tr>
@@ -169,7 +169,7 @@ ${mark ? '<link rel="icon" href="' + escape(mark) + '">' : ''}
 <body><main>
 <header><div class="brand">${mark ? '<img alt="" src="' + escape(mark) + '">' : ''}Fee Flow</div><span>Robinhood Chain · 4663<br>Uniswap v3 &amp; v4</span></header>
 <h1>${heading}</h1>
-<p>${source} · ${range} · ${period(observed)}&nbsp;covered${observed < d.seconds && !(d.mode === 'replay' && d.seconds === 3600 && d.availableSeconds <= 3600) ? ' of ' + period(d.seconds) : ''}</p>
+<p>${source} · ${range} · ${period(observed)}&nbsp;covered${observed < d.seconds && !(d.mode === 'replay' && !d.opening && d.seconds === 3600 && d.availableSeconds <= 3600) ? ' of ' + period(d.seconds) : ''}</p>
 <div class="metrics">
  <section><small>Estimated LP fees</small><b>${amount(totals[0])}</b></section>
  <section><small>Swap volume</small><b>${amount(totals[1])}</b></section>

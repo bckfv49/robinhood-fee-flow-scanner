@@ -1,9 +1,14 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '7,27,47 * * * *'
 permissions:
   contents: read
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -46,7 +51,18 @@ jobs:
           else
             npx playwright install --with-deps --only-shell chromium
           fi
-      - run: npm run pages
+      - name: Capture the opening snapshot
+        id: opening
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: node scripts/opening.ts
+      - name: Build Pages with a dated recording when RPC is unavailable
+        run: |
+          if [[ "${{ steps.opening.outcome }}" == "success" ]]; then
+            npm run pages -- --fresh
+          else
+            npm run pages
+          fi
       - run: npm run test:pages
       - run: npm run test:ui
         env:
@@ -61,9 +77,61 @@ jobs:
         with:
           path: dist/pages
 
+  refresh:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.upload.outcome }}
+    steps:
+      - name: Only refresh a release that passed its push checks
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+          if [[ "$count" -gt 0 ]]; then echo "ready=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.release.outputs.ready == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - name: Refresh verified blocks
+        if: steps.release.outputs.ready == 'true'
+        id: opening
+        run: |
+          npm ci --ignore-scripts
+          if node scripts/opening.ts; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified update. Keeping the last published page."
+          fi
+      - name: Render and test the new opening screen
+        if: steps.opening.outputs.ready == 'true'
+        env:
+          CHROME_CHANNEL: chrome
+        run: |
+          npm run pages -- --fresh
+          npm run test:pages
+      - uses: actions/upload-pages-artifact@v4
+        id: upload
+        if: steps.opening.outputs.ready == 'true'
+        with:
+          path: dist/pages
+
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, refresh]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.test.result == 'success') ||
+       (github.event_name == 'schedule' && needs.refresh.result == 'success' && needs.refresh.outputs.ready == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

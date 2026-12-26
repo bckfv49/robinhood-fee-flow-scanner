@@ -65,7 +65,7 @@ export function alertSettings(d: Report, open: (title: string, html: string) => 
     btn.dataset.copy = template
     preview.textContent = 'Checking pools…'
     try {
-      if (!cache.has(rule.window)) cache.set(rule.window, pools(rule.window))
+      if (!cache.has(rule.window)) cache.set(rule.window, pools(rule.window, d))
       const report = await cache.get(rule.window)!
       if (current !== revision || !preview.isConnected) return
       const { entered } = crossings(report.rows, rule, new Set(), report.from)
