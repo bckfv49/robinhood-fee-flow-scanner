@@ -21,7 +21,11 @@ Find out which Uniswap pools earned the most fees relative to their active liqui
 
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
-The browser reads public data from [Pinax](https://pinax.network/chain/robinhood) with the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/) as a backup. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically. Choose **Pause** to hold the displayed block while the tab keeps scanning, then **Resume** to catch up. Changing the time window also resumes updates.
+The scanner reads blocks and calculates fees in a Web Worker so you can keep using the table during updates. If the browser blocks workers, the same scanner runs in the tab.
+
+On startup, the scanner checks the chain ID and latest block on [Pinax](https://pinax.network/chain/robinhood). If that check fails or takes over 1.25 seconds, it also checks the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/). Only the first verified provider scans the initial blocks. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically.
+
+Choose **Pause** to hold the displayed block while the tab keeps scanning, then **Resume** to catch up. Changing the time window also resumes updates.
 
 The browser stores about two hours of public blocks and swaps in IndexedDB as the scan progresses. On a reload or in a second tab it checks the latest saved block against the network and reuses the contiguous history. If storage is unavailable or the gap is too large, the scanner starts with recent blocks. Background tabs pause network requests. Reloading the scanner also restores the current search and filters for that tab. A shared link takes precedence. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
 
@@ -120,7 +124,7 @@ npm run test:ui
 
 If Chrome is installed, set `CHROME_CHANNEL=chrome` for the two browser suites to use it and skip the Chromium download. The GitHub workflow tries to launch Chrome first and installs the Playwright headless shell if needed.
 
-The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh, pause, verified history restoration and reconnection. It checks that the recording and sample report agree without RPC requests. The browser suite checks the exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
+The Pages test serves the production bundle at a repository subpath and simulates RPC responses, automatic refresh, pause, verified history restoration and reconnection. It exercises both worker and fallback modes and checks that the recording and sample report agree without RPC requests. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 
 For the integration test use a disposable TimescaleDB database with a name ending in `_test` and a test Redis instance. Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` and run `npm run test:storage`. The [workflow](.github/workflows/check.yml) creates both services for each run.
 

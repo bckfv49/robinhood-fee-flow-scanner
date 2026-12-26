@@ -6,7 +6,7 @@ import { Reorg } from '../src/chain.ts'
 import { BrowserFeed, confirmations, endpoints } from '../web/feed.ts'
 
 const hex = (n: number) => ('0x' + n.toString(16).padStart(64, '0')) as Hex
-function scenario(storage?: HistoryStore) {
+function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<void>) {
   const state = { height: 1000, down: false, fork: false }
   const reads: string[] = []
   const calls: [number, number, string | undefined][] = []
@@ -15,6 +15,7 @@ function scenario(storage?: HistoryStore) {
       async connect() {
         reads.push(url)
         if (state.down) throw Error('offline')
+        await connect?.(url)
       },
       async header(n) {
         return { time: n, hash: hex(n), parent: hex(n - 1) }
@@ -64,6 +65,41 @@ test('browser scans never overlap and request a contiguous range behind the tip'
   assert.deepEqual(feed.swaps('0x01', first), [])
   assert.equal(feed.report(300, false, 1112).mode, 'stale')
   assert.equal(feed.report(300, true, 1200).mode, 'syncing')
+})
+
+test('a late primary cannot displace the verified backup or duplicate the first scan', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let release!: () => void
+  const slow = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { feed, state, calls, reads } = scenario(undefined, async (url) => {
+    if (url === endpoints[0]) await slow
+  })
+  const pending = feed.update()
+  assert.deepEqual(reads, [endpoints[0]])
+  t.mock.timers.tick(1250)
+  await pending
+  assert.equal(feed.report(60, true, 1000).webRpc, 'Robinhood')
+  release()
+  state.height += 40
+  await feed.update()
+  assert.deepEqual(reads, [...endpoints])
+  assert.equal(feed.report(60, true, 1040).webRpc, 'Robinhood')
+  assert.deepEqual(calls, [
+    [905, 1000, undefined],
+    [1001, 1040, hex(1000)],
+  ])
+})
+
+test('a failed chain check cannot win with a fast height response', async () => {
+  const { feed, calls, reads } = scenario(undefined, async (url) => {
+    if (url === endpoints[0]) throw Error('Wrong chain')
+  })
+  await feed.update()
+  assert.deepEqual(reads, [...endpoints])
+  assert.equal(feed.report(60, true, 1000).webRpc, 'Robinhood')
+  assert.equal(calls.length, 1)
 })
 
 test('the last verified report survives an outage and recovers via a checked backup', async () => {

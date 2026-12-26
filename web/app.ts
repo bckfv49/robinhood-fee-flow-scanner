@@ -23,7 +23,7 @@ import { compare } from './comparison.ts'
 import { alertSettings } from './alerts.ts'
 import { feeMap } from './map.ts'
 import { screens, applyScreen, editFilters } from './filters.ts'
-import { renderRows } from './table.ts'
+import { renderRows, updatePin } from './table.ts'
 import {
   columns,
   keys,
@@ -129,9 +129,9 @@ function choose(group: string, active: number) {
   for (const node of document.querySelectorAll<HTMLButtonElement>('[data-' + group + ']'))
     node.setAttribute('aria-pressed', String(Number(node.dataset[group]) === active))
 }
-function reset() {
+function reset(reason: 'selection' | 'sort' = 'selection') {
   view.page = 0
-  render()
+  render(reason)
 }
 function clear() {
   Object.assign(view, defaultView(watching), { filters: { ...all } })
@@ -143,6 +143,7 @@ function switchTab(saved: boolean) {
   watching = saved
   view = watching ? tabs.pins : tabs.scanner
   query.value = view.query
+  navigation()
   render()
 }
 $('#scanner').onclick = () => switchTab(false)
@@ -155,7 +156,9 @@ function pin(id: string) {
   } catch {
     toast('Saved for this session only')
   }
-  render()
+  updatePin(id, pins.has(id))
+  $('#pin-count').textContent = pins.size ? String(pins.size) : ''
+  if (watching) render()
   return pins.has(id)
 }
 function header(d: Report) {
@@ -175,10 +178,6 @@ function header(d: Report) {
     : disconnected
       ? 'Disconnected'
       : { replay: 'Snapshot', live: 'Live', syncing: 'Syncing', stale: 'RPC interrupted' }[d.mode]
-  $('#title').textContent = watching ? 'Watchlist' : 'Pool scanner'
-  $('#pin-count').textContent = pins.size ? String(pins.size) : ''
-  $('#pins').setAttribute('aria-pressed', String(watching))
-  $('#scanner').setAttribute('aria-pressed', String(!watching))
   $('#status').innerHTML =
     `<span class="mode ${paused ? 'paused' : disconnected ? 'stale' : d.mode}">${!paused && !disconnected && d.mode === 'live' ? '<i></i>' : icon('clock')}${label}</span>` +
     (d.end
@@ -243,30 +242,46 @@ function header(d: Report) {
   if (partial && !disconnected) note.textContent = ''
   if (paused) note.textContent = 'Block ' + integer(d.block) + ' · Scanning continues while paused.'
   note.hidden = !note.textContent
-  choose('version', view.version)
   choose('window', d.seconds)
-  choose('metric', metric)
+}
+function navigation() {
+  $('#title').textContent = watching ? 'Watchlist' : 'Pool scanner'
+  $('#pin-count').textContent = pins.size ? String(pins.size) : ''
+  $('#pins').setAttribute('aria-pressed', String(watching))
+  $('#scanner').setAttribute('aria-pressed', String(!watching))
+}
+let lastContext = ''
+function controls(d: Report) {
+  choose('version', view.version)
   choose('layout', layout)
   screens(view, d, metric)
   $('#share').hidden = watching
-  $('#applied').textContent = String(filterCount(view.filters) || '')
+  const applied = filterCount(view.filters)
+  $('#applied').textContent = String(applied || '')
   $('#count').textContent = integer(visible.length)
   $<HTMLButtonElement>('#report').disabled = !visible.length
-  $('#reset-view').hidden = !view.version && !view.query && !filterCount(view.filters)
-  $('#reset-view').textContent = view.query || view.version ? 'Clear search' : 'Show all'
-  if (view.version && !view.query) $('#reset-view').textContent = 'All versions'
+  $('#reset-view').hidden = !view.version && !view.query && !applied
+  $('#reset-view').textContent = view.query ? 'Clear search' : view.version ? 'All versions' : 'Show all'
   $<HTMLButtonElement>('#export').disabled = !visible.length
-  const inactive = [...pins].filter((id) => !d.rows.some((r) => r.id === id))
+  const inactive: string[] = []
+  if (watching && pins.size) {
+    const active = new Set<string>(d.rows.map((r) => r.id))
+    for (const id of pins) if (!active.has(id)) inactive.push(id)
+  }
   const context = $('#context')
   const prior = visible.some((r) => r.previousBps !== null)
-  context.innerHTML =
+  const markup =
     (watching && inactive.length
       ? `<button id="inactive">${inactive.length} inactive · Manage</button> · `
       : '') +
     (layout
       ? '<span class="context-long">Select a tile to inspect its swaps</span>'
       : `<button id="explain-yield"><span class="context-long">${prior ? 'Change vs. prior ' + period(d.seconds) + ' · ' : ''}Top tx = largest share of yield</span><span class="context-short">Top tx</span>${icon('info')}</button>`)
-  if ($('#explain-yield')) $('#explain-yield').onclick = guide
+  if (markup !== lastContext) {
+    lastContext = markup
+    context.innerHTML = markup
+    if ($('#explain-yield')) $('#explain-yield').onclick = guide
+  }
   if ($('#inactive'))
     $('#inactive').onclick = () =>
       open(
@@ -287,12 +302,9 @@ function header(d: Report) {
   sorter.value = view.order + (view.desc ? '↓' : '↑')
 }
 
-function render() {
-  if (!data) return
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const target = active?.closest('.table-box,#head') ? active.dataset : undefined
+function saveView(d: Report) {
   if (!watching && location.protocol !== 'file:') {
-    const p = encodeView(view, data.seconds, metric)
+    const p = encodeView(view, d.seconds, metric)
     if (layout) p.set('layout', 'map')
     if (savedView !== String(p)) {
       savedView = String(p)
@@ -301,28 +313,49 @@ function render() {
       } catch {}
     }
   }
-  visible = select(data, view, watching ? pins : undefined)
-  header(data)
-  draw(visible, data, metric, interval)
+}
+function render(reason: 'data' | 'selection' | 'sort' | 'layout' = 'selection') {
+  if (!data) return
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const target = active?.closest('.table-box') ? active.dataset : undefined
+  // Page and metric changes bypass selection. Sorting changes display order only.
+  const previous = visible
+  if (reason !== 'layout') visible = select(data, view, watching ? pins : undefined)
+  if (reason === 'data') {
+    header(data)
+    choose('metric', metric)
+    navigation()
+  }
+  saveView(data)
+  controls(data)
+  const changed = previous.length !== visible.length || previous.some((row, i) => row !== visible[i])
+  if (reason === 'data' || (reason === 'selection' && changed)) draw(visible, data, metric, interval)
   const map = $('#map')
   map.hidden = !layout || !visible.length
   $('table').hidden = !!layout || !visible.length
   $('#pagination').hidden = !!layout
-  if (!map.hidden) feeMap(map, visible)
-  else renderRows(visible, view, pins, data)
+  if (!map.hidden) {
+    if (reason !== 'selection' || changed) feeMap(map, visible)
+  } else if (!layout) renderRows(visible, view, pins, data)
   $('#empty').hidden = !!visible.length
-  $('#empty').innerHTML = !data.end
-    ? 'Waiting for completed blocks'
-    : watching && !pins.size
-      ? 'Use the star beside a pool to save it here'
-      : (watching ? 'No saved pools traded in this selection' : 'No pools match this selection') +
-        '<button id="clear">Clear filters</button>'
-  if (target)
+  if (!visible.length)
+    $('#empty').innerHTML = !data.end
+      ? 'Waiting for completed blocks'
+      : watching && !pins.size
+        ? 'Use the star beside a pool to save it here'
+        : (watching ? 'No saved pools traded in this selection' : 'No pools match this selection') +
+          '<button id="clear">Clear filters</button>'
+  if (target && document.activeElement !== active)
     for (const key of ['pin', 'id', 'sort', 'page']) {
       if (target[key])
         document
           .querySelector<HTMLButtonElement>(
-            '.table-box [data-' + key + '="' + CSS.escape(target[key]) + '"]',
+            (layout ? '#map ' : key === 'page' ? '#pagination ' : 'table ') +
+              '[data-' +
+              key +
+              '="' +
+              CSS.escape(target[key]) +
+              '"]',
           )
           ?.focus({ preventScroll: true })
     }
@@ -396,7 +429,7 @@ $<HTMLSelectElement>('#order').onchange = () => {
   const text = $<HTMLSelectElement>('#order').value
   view.order = text.slice(0, -1) as Key
   view.desc = text.endsWith('↓')
-  reset()
+  reset('sort')
 }
 $<HTMLSelectElement>('#screens').onchange = () => {
   const preset = applyScreen($<HTMLSelectElement>('#screens').value)
@@ -410,7 +443,7 @@ $<HTMLSelectElement>('#screens').onchange = () => {
   query.value = view.query
   metric = preset.metric
   seconds = preset.seconds
-  if (seconds === data?.seconds) render()
+  if (seconds === data?.seconds) render('data')
   else {
     paused = false
     void refresh()
@@ -492,21 +525,26 @@ document.addEventListener('click', (e) => {
   }
   if (d.metric && Number(d.metric) !== metric) {
     metric = Number(d.metric)
-    render()
+    choose('metric', metric)
+    if (data) {
+      saveView(data)
+      screens(view, data, metric)
+      draw(visible, data, metric, interval)
+    }
   }
   if (d.layout && Number(d.layout) !== layout) {
     layout = Number(d.layout)
-    render()
+    render('layout')
   }
-  if (d.page) {
+  if (d.page && data) {
     view.page += Number(d.page)
-    render()
+    renderRows(visible, view, pins, data)
     $('.table-tools').scrollIntoView()
   }
   if (d.sort) {
     view.desc = view.order === d.sort ? !view.desc : true
     view.order = d.sort as Key
-    reset()
+    reset('sort')
   }
   if (d.pin) pin(d.pin)
   if (d.unpin) {
@@ -654,18 +692,22 @@ async function refresh() {
   }
   if (id !== sequence || (dialog.open && data) || paused) return
   if (
-    !disconnected &&
     !restore &&
-    data?.blockHash === next.blockHash &&
-    data?.seconds === next.seconds &&
-    data.mode === next.mode &&
-    data.webRpc === next.webRpc &&
-    data.rows === next.rows
-  )
+    data &&
+    data.rows === next.rows &&
+    data.blockHash === next.blockHash &&
+    data.seconds === next.seconds
+  ) {
+    // A connectivity change updates status without rebuilding the same market.
+    const changed = disconnected || data.mode !== next.mode || data.webRpc !== next.webRpc
+    disconnected = false
+    data = next
+    if (changed) header(next)
     return
+  }
   disconnected = false
   data = next
-  render()
+  render('data')
   if (restore && data.end) {
     restore = false
     const pool = params.get('pool')
@@ -674,14 +716,19 @@ async function refresh() {
       comparison(([1, 2, 3, 4] as const).find((v) => v === Number(params.get('axis'))) ?? 4)
   }
 }
-let width = 0
-new ResizeObserver(() => {
-  const current = $('#chart').clientWidth
-  if (data && width !== current) {
-    width = current
+// The first ResizeObserver notification often follows an already sized chart.
+new ResizeObserver(([entry]) => {
+  if (!data || !entry) return
+  const svg = $('#chart > svg')
+  const { width, height } = entry.contentRect
+  if (
+    svg &&
+    (Math.round(width) !== Number(svg.getAttribute('width')) ||
+      Math.round(height) !== Number(svg.getAttribute('height')))
+  ) {
     draw(visible, data, metric, interval)
-    if (!$('#map').hidden) feeMap($('#map'), visible)
   }
+  if (!$('#map').hidden) feeMap($('#map'), visible)
 }).observe($('#chart'))
 dialog.addEventListener('close', () => {
   if (seconds !== data?.seconds || data?.webRpc) void refresh()

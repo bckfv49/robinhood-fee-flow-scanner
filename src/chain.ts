@@ -1,5 +1,5 @@
 import {
-  createPublicClient,
+  createClient,
   decodeEventLog,
   encodeAbiParameters,
   http,
@@ -11,10 +11,22 @@ import {
   toHex,
   type Address,
   type Hex,
+  type PublicActions,
   type RpcLog,
 } from 'viem'
+import { getBlock, getBlockNumber, getChainId, getTransactionReceipt, readContract } from 'viem/actions'
 import { robinhood } from 'viem/chains'
-import { factory, manager, native, reference, short, type Page, type Pool, type Swap } from './model.ts'
+import {
+  factory,
+  manager,
+  native,
+  reference,
+  short,
+  type Asset,
+  type Page,
+  type Pool,
+  type Swap,
+} from './model.ts'
 import { estimate } from './math.ts'
 
 const position = '0x58daec3116aae6d93017baaea7749052e8a04fa7'
@@ -44,6 +56,11 @@ const abi = parseAbi([
 ])
 const lower = (s: Hex) => s.toLowerCase() as Hex
 type Key = readonly [Address, Address, number, number, Address]
+// Import only these read actions so the browser bundle can omit unused client features.
+type ReaderActions = Pick<
+  PublicActions<ReturnType<typeof http>, typeof robinhood>,
+  'getBlock' | 'getBlockNumber' | 'getChainId' | 'getTransactionReceipt' | 'readContract'
+>
 export const poolId = (key: Key) =>
   keccak256(encodeAbiParameters(parseAbiParameters('address,address,uint24,int24,address'), key))
 
@@ -71,7 +88,7 @@ export class Reader {
   private readonly compact: boolean
   constructor(url?: string, compact = false) {
     this.compact = compact
-    this.client = createPublicClient({
+    this.client = createClient({
       chain: robinhood,
       cacheTime: 0,
       batch: { multicall: { batchSize: 4096, wait: 4 } },
@@ -84,7 +101,13 @@ export class Reader {
           ? ({ fetchOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } } as const)
           : {}),
       }),
-    })
+    }).extend((client): ReaderActions => ({
+      getBlock: (args) => getBlock(client, args),
+      getBlockNumber: (args) => getBlockNumber(client, args),
+      getChainId: () => getChainId(client),
+      getTransactionReceipt: (args) => getTransactionReceipt(client, args),
+      readContract: (args) => readContract(client, args),
+    }))
   }
 
   remember(pages: Page[]) {
@@ -109,11 +132,41 @@ export class Reader {
     return { hash: b.hash, time: Number(b.timestamp), parent: b.parentHash }
   }
 
-  async resolve(ids: Hex[], keys: Map<Hex, Key>, births: Map<Hex, number>, blockNumber: bigint) {
+  async resolve(
+    ids: Hex[],
+    keys: Map<Hex, Key>,
+    births: Map<Hex, number>,
+    blockNumber: bigint,
+    readCut?: (id: Hex, version: Pool['version']) => Promise<void>,
+  ) {
     const chain = this.client
+    // Pools can share a token before any symbol lookup in this batch has completed.
+    const pending = new Map<Hex, Promise<Asset>>()
+    const asset = (token: Address) => {
+      const address = lower(token)
+      const cached = this.symbols.get(address)
+      if (cached) return { address, symbol: cached }
+      let request = pending.get(address)
+      if (!request) {
+        request = chain
+          .readContract({ address, abi, functionName: 'symbol', blockNumber })
+          .catch(contractFailure)
+          .then((result) => {
+            const raw = result?.trim() ?? ''
+            const symbol = /^[a-zA-Z0-9._$+-]{1,16}$/.test(raw) ? raw : short(address)
+            this.symbols.set(address, symbol)
+            return { address, symbol }
+          })
+        pending.set(address, request)
+      }
+      return request
+    }
     const load = async (id: Hex): Promise<Pool | undefined> => {
       const cached = this.known.get(id)
-      if (cached && !births.has(id)) return cached
+      if (cached && !births.has(id)) {
+        await readCut?.(id, cached.version)
+        return cached
+      }
       if (this.forks.has(id)) return
       let addresses: readonly [Address, Address], fee: number, hook: Address | undefined
       const version = id.length === 42 ? 3 : 4
@@ -154,26 +207,19 @@ export class Reader {
         addresses = [a, b]
         fee = tier
       }
-      const asset = async (address: Address) => {
-        address = lower(address)
-        let symbol = this.symbols.get(address)
-        if (!symbol) {
-          const res = await chain
-            .readContract({ address, abi, functionName: 'symbol', blockNumber })
-            .catch(contractFailure)
-          const raw = res?.trim() ?? ''
-          symbol = /^[a-zA-Z0-9._$+-]{1,16}$/.test(raw) ? raw : short(address)
-          this.symbols.set(address, symbol)
-        }
-        return { address, symbol }
-      }
+      // Only verified pools reach this point. Batch their cuts with symbol reads.
+      const [a, b] = await Promise.all([
+        asset(addresses[0]),
+        asset(addresses[1]),
+        readCut?.(id, version),
+      ])
       const pool: Pool = {
         id,
         version,
         fee,
         hook,
         created: births.get(id),
-        assets: await Promise.all([asset(addresses[0]), asset(addresses[1])]),
+        assets: [a, b],
       }
       this.known.set(id, pool)
       return pool
@@ -258,7 +304,22 @@ export class Reader {
       }
     }
     const ids = [...new Set([...candidates.keys(), ...births.keys()])]
-    const pools = await this.resolve(ids, keys, births, blockNumber)
+    const slot = (id: Hex) =>
+      this.client.readContract({ address: view, abi, blockNumber, functionName: 'getSlot0', args: [id] })
+    const quote = slot(reference)
+    const cuts = new Map<Hex, number>()
+    const readCut = async (id: Hex, version: Pool['version']) => {
+      if (!candidates.has(id)) return
+      const packed =
+        version === 4
+          ? (await (id === reference ? quote : slot(id)))[2]
+          : (await this.client.readContract({ address: id, abi, blockNumber, functionName: 'slot0' }))[5]
+      cuts.set(id, packed)
+    }
+    const [[price], pools] = await Promise.all([
+      quote,
+      this.resolve(ids, keys, births, blockNumber, readCut),
+    ])
     const poolMap = new Map(pools.map((p) => [p.id, p]))
     const valid: RpcLog[] = []
     for (const [id, list] of candidates) {
@@ -266,31 +327,6 @@ export class Reader {
       else excluded += list.length
     }
 
-    const slot = (id: Hex) =>
-      this.client.readContract({ address: view, abi, blockNumber, functionName: 'getSlot0', args: [id] })
-    const cuts = new Map<Hex, number>()
-    // Batch the quote with directional fee settings at the same block.
-    const [[price]] = await Promise.all([
-      slot(reference),
-      groups(
-        pools.filter((p) => candidates.has(p.id)),
-        this.compact ? 80 : 48,
-        async (p) => {
-          const packed =
-            p.version === 4
-              ? (await slot(p.id))[2]
-              : (
-                  await this.client.readContract({
-                    address: p.id,
-                    abi,
-                    blockNumber,
-                    functionName: 'slot0',
-                  })
-                )[5]
-          cuts.set(p.id, packed)
-        },
-      ),
-    ])
     const eth = price > 0n ? (Number(price) / 2 ** 96) ** 2 * 1e12 : null
 
     const blocks = new Map<number, Hex>()

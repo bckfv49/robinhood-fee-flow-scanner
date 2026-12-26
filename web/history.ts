@@ -10,6 +10,7 @@ export interface HistoryStore {
   save(batch: Batch): Promise<void>
 }
 
+const maxAge = 180
 const numeric = (v: number | null) => v === null || (Number.isFinite(v) && v >= 0)
 const address = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{40}$/.test(h)
 const hash = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h)
@@ -88,7 +89,7 @@ export function contiguous(batches: Batch[], after: number, tip: number, now: nu
     last.page.to > tip ||
     last.page.to <= after ||
     tip - last.page.to > 1800 ||
-    last.page.end < now - 180 ||
+    last.page.end < now - maxAge ||
     last.page.end > now + 45
   )
     return []
@@ -127,9 +128,19 @@ export function browserHistory(name: string): HistoryStore {
       const connection = await open()
       return new Promise((resolve, reject) => {
         const store = connection.transaction('blocks').objectStore('blocks')
-        const req = store.getAll(IDBKeyRange.lowerBound(after, true))
-        req.onsuccess = () => resolve(req.result)
-        req.onerror = () => reject(req.error)
+        const read = () => {
+          const req = store.getAll(IDBKeyRange.lowerBound(after, true))
+          req.onsuccess = () => resolve(req.result)
+          req.onerror = () => reject(req.error)
+        }
+        // A returning visitor may have a full but expired database. Check just
+        // the time index before deserializing two hours of transactions.
+        if (after) return read()
+        const latest = store
+          .index('end')
+          .getKey(IDBKeyRange.lowerBound(Math.floor(Date.now() / 1000) - maxAge))
+        latest.onsuccess = () => (latest.result === undefined ? resolve([]) : read())
+        latest.onerror = () => reject(latest.error)
       })
     },
     async save(batch) {

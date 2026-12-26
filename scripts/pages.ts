@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
 import { select, defaultView } from '../web/selection.ts'
 import { reportHTML } from '../web/report.ts'
+import { endpoints } from '../web/providers.ts'
 import { build } from 'esbuild'
 import { readFile, writeFile, copyFile, mkdir } from 'node:fs/promises'
 import { resolve, basename } from 'node:path'
@@ -9,7 +10,20 @@ import { resolve, basename } from 'node:path'
 const dir = 'dist/pages'
 const font = 'node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'
 await mkdir(dir, { recursive: true })
+const worker = await build({
+  entryPoints: ['web/scanner.ts'],
+  bundle: true,
+  platform: 'browser',
+  target: 'es2022',
+  format: 'esm',
+  minify: true,
+  outdir: dir,
+  entryNames: '[name]-[hash]',
+  metafile: true,
+})
+const moduleURL = './' + basename(Object.keys(worker.metafile.outputs)[0]!)
 const result = await build({
+  define: { SCANNER_MODULE: JSON.stringify(moduleURL) },
   entryPoints: ['web/app.ts', 'web/app.css'],
   bundle: true,
   platform: 'browser',
@@ -46,6 +60,7 @@ const html = (await readFile('web/index.html', 'utf8'))
   .replace('/app.js', asset('.js'))
   .replace('/app.css', asset('.css'))
   .replace('/geist.woff2', asset('.woff2'))
+  .replace('<head>', '<head>\n    <link rel="preconnect" href="' + endpoints[0] + '" crossorigin />')
   .replace('<title>', '<meta name="referrer" content="no-referrer" />\n    <title>')
 await Promise.all([
   writeFile(dir + '/index.html', html),

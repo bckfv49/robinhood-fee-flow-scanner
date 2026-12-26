@@ -360,7 +360,7 @@ footer,
   stroke-dasharray: 3 4;
 }
 #chart .bar {
-  fill: var(--accent);
+  fill: none;
   opacity: 0.62;
 }
 .blank {
@@ -745,7 +745,7 @@ dialog {
 dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: enter 0.2s var(--ease);
+  animation: enter 0.12s var(--ease);
 }
 dialog::backdrop {
   background: #0009;

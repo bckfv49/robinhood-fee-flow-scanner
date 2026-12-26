@@ -1,9 +1,8 @@
 import type { Report } from '../src/model.ts'
-import { interval, BrowserFeed } from './feed.ts'
-import { browserHistory } from './history.ts'
+import { scan, scope } from './bridge.ts'
+import { interval } from './providers.ts'
 
-const scope = 'fee-flow:4663:v1:' + location.pathname
-const feed = new BrowserFeed(undefined, browserHistory(scope))
+const reports = new Map<number, Promise<Report>>()
 let reading = false
 let reconnecting = !navigator.onLine
 let timer: number
@@ -14,7 +13,7 @@ async function read() {
   if (document.hidden || reading || !navigator.onLine) return
   reading = true
   try {
-    const update = () => (document.hidden || !navigator.onLine ? interval : feed.update())
+    const update = () => (document.hidden || !navigator.onLine ? interval : scan({ kind: 'update' }))
     let delay: number
     try {
       delay = navigator.locks
@@ -24,9 +23,14 @@ async function read() {
       // A blocked Web Locks API must not block reading public data.
       delay = await update()
     }
+    reports.clear()
     reconnecting = !navigator.onLine
     notify()
     if (!document.hidden && navigator.onLine) timer = window.setTimeout(read, delay)
+  } catch {
+    reconnecting = true
+    notify()
+    if (!document.hidden && navigator.onLine) timer = window.setTimeout(read, interval)
   } finally {
     reading = false
   }
@@ -45,9 +49,25 @@ window.addEventListener('pageshow', (e) => {
 void read()
 
 export async function pools(seconds: number) {
-  return feed.report(seconds, navigator.onLine && !reconnecting)
+  const online = navigator.onLine && !reconnecting
+  // Coalesce interactions for the same window. A late reply cannot repopulate
+  // a cache cleared by a newer scan.
+  let pending = reports.get(seconds)
+  if (!pending) {
+    pending = scan({ kind: 'report', seconds, online: true })
+    reports.set(seconds, pending)
+    pending.catch(() => {
+      if (reports.get(seconds) === pending) reports.delete(seconds)
+    })
+  }
+  const value = await pending
+  if (!online) return { ...value, mode: 'stale' as const }
+  if (value.mode === 'live' && Math.abs(Date.now() / 1000 - value.end) > 45)
+    return { ...value, mode: 'syncing' as const }
+  return value
 }
 
 export async function swaps(id: string, d: Report) {
-  return feed.swaps(id, d)
+  const { seconds, block, blockHash, end } = d
+  return scan({ kind: 'swaps', pool: id, at: { seconds, block, blockHash, end } })
 }

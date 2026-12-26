@@ -1,22 +1,28 @@
 import { native, windows, type Pool, type Report, type Row } from '../src/model.ts'
 
-const textIndex = new WeakMap<Pool, string[][]>()
+const textIndex = new WeakMap<Pool, [string, string][]>()
 // Accept copied pair labels, either token order and exact contract fragments.
-export function matches(pool: Pool, input: string) {
+function search(input: string) {
   const term = input.trim().toLowerCase()
-  if (!term) return true
-  let fields = textIndex.get(pool)
-  if (!fields) {
-    fields = pool.assets.map((asset) => [asset.symbol.toLowerCase(), asset.address.toLowerCase()])
-    textIndex.set(pool, fields)
-  }
+  if (!term) return
   const parts = term.split(/[\s/,:]+/).filter(Boolean)
-  const contains = (i: number, text: string) => fields[i]!.some((s) => s.includes(text))
-  if (parts.length === 2) {
-    const [a, b] = parts as [string, string]
-    return (contains(0, a) && contains(1, b)) || (contains(0, b) && contains(1, a))
+  const [a, b] = parts
+  return (pool: Pool) => {
+    let fields = textIndex.get(pool)
+    if (!fields) {
+      fields = pool.assets.map((asset) => [asset.symbol.toLowerCase(), asset.address.toLowerCase()])
+      textIndex.set(pool, fields)
+    }
+    const contains = (i: number, text: string) =>
+      fields[i]![0].includes(text) || fields[i]![1].includes(text)
+    if (parts.length === 2 && a && b) {
+      return (contains(0, a) && contains(1, b)) || (contains(0, b) && contains(1, a))
+    }
+    return pool.id.includes(term) || contains(0, term) || contains(1, term)
   }
-  return pool.id.includes(term) || contains(0, term) || contains(1, term)
+}
+export function matches(pool: Pool, input: string) {
+  return search(input)?.(pool) ?? true
 }
 
 export const columns = {
@@ -59,9 +65,10 @@ export function defaultView(watch = false) {
   }
 }
 export type View = ReturnType<typeof defaultView>
-export function select(report: Report, v: View, pins?: Set<string>) {
+export function filtered(report: Report, v: View, pins?: Set<string>) {
   const f = v.filters
-  const rows = report.rows.filter(
+  const match = search(v.query)
+  return report.rows.filter(
     (r) =>
       (!pins || pins.has(r.id)) &&
       (!v.version || r.version === v.version) &&
@@ -75,8 +82,11 @@ export function select(report: Report, v: View, pins?: Set<string>) {
       (!f.minLP || (r.lp !== null && r.lp >= f.minLP)) &&
       (f.maxConcentration === 100 ||
         (r.concentration !== null && r.concentration <= f.maxConcentration)) &&
-      matches(r, v.query),
+      (!match || match(r)),
   )
+}
+export function select(report: Report, v: View, pins?: Set<string>) {
+  const rows = filtered(report, v, pins)
   return rows.sort((a, b) => {
     const x = a[v.order],
       y = b[v.order]

@@ -6,54 +6,85 @@ import { aggregate, labels, timeRange } from './market.ts'
 const format = (v: number, m: number) => (m === 2 ? integer(v) : money(v))
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
 
+function setText(node: Element, value: string) {
+  if (node.textContent !== value) node.textContent = value
+}
+
 export function draw(rows: Row[], report: Report, metric: number, inspect: (index: number) => void) {
   const node = $('#chart'),
     tip = $('#tooltip')
+  const w = Math.max(200, node.clientWidth),
+    h = node.clientHeight
   const { bins, totals, priced, quoted, split, total, peak, peakIndex } = aggregate(rows, metric)
   const display = (value: number, m: number, v?: number) =>
     m === 2 || (v === undefined ? priced : quoted.has(v)) ? format(value, m) : '—'
   const coverage = $('#coverage')
   coverage.hidden = priced === rows.length
-  coverage.textContent =
-    'Dollar totals cover ' +
-    priced +
-    ' of ' +
-    rows.length +
-    ' pools. Swap counts include all matching pools.'
+  if (!coverage.hidden)
+    coverage.textContent =
+      'Dollar totals cover ' +
+      priced +
+      ' of ' +
+      rows.length +
+      ' pools. Swap counts include all matching pools.'
   const peakLink = $('#peak')
   peakLink.hidden = !peak
   if (peak) {
     const range = timeRange(report, peakIndex)
     const span = range.end - range.start + 1
     const peakTime = clock(range.end)
-    peakLink.innerHTML =
-      '<span>Peak ' +
-      span +
-      's</span><strong>' +
-      format(peak, metric) +
-      (metric === 2 ? ' swaps' : '') +
-      '</strong><span>at ' +
-      peakTime +
-      '</span>' +
-      icon('arrow')
+    if (!peakLink.firstElementChild)
+      peakLink.innerHTML = '<span></span><strong></strong><span></span>' + icon('arrow')
+    setText(peakLink.children[0]!, 'Peak ' + span + 's')
+    setText(peakLink.children[1]!, format(peak, metric) + (metric === 2 ? ' swaps' : ''))
+    setText(peakLink.children[2]!, 'at ' + peakTime)
     peakLink.title = 'Open swaps for the highest interval ending at ' + peakTime + ' UTC'
     peakLink.onclick = () => inspect(peakIndex)
   }
-  const share = total ? split[0]! / total : 0
-  $('#metric-title').innerHTML = labels[metric] + ' ' + icon('info')
-  $('#amount').textContent = rows.length ? display(total, metric) : '—'
-  $('#amount').toggleAttribute('data-wide', ($('#amount').textContent?.length ?? 0) > 11)
+  const title = $('#metric-title')
+  if (title.dataset.label !== String(metric)) {
+    title.dataset.label = String(metric)
+    title.innerHTML = labels[metric] + ' ' + icon('info')
+  }
+  const amount = rows.length ? display(total, metric) : '—'
+  setText($('#amount'), amount)
+  $('#amount').toggleAttribute('data-wide', amount.length > 11)
   const ticks = 44
-  const segment = (i: number) =>
-    `<div class="split-row"><div><i class="swatch v${i + 3}"></i>Uniswap v${i + 3}</div><b>${display(split[i]!, metric, i + 3)}</b><span>${total && (metric === 2 || quoted.has(i + 3)) ? shareText((100 * split[i]!) / total) : '—'}</span></div>`
-  $('#breakdown').innerHTML = `<h2>Protocol split</h2>
-    <div class="ticks" aria-hidden="true">${Array.from({ length: ticks }, (_, i) => '<i class="' + (total ? (i < Math.round(share * ticks) ? 'v3' : 'v4') : '') + '"></i>').join('')}</div>
-    ${segment(0)}${segment(1)}<div class="divider"></div>
-    ${labels.map((label, i) => (i === metric ? '' : line(label!, display(totals[i]!, i)))).join('')}
-    ${line('Active pools', integer(rows.length))}`
-
-  const w = Math.max(200, node.clientWidth),
-    h = node.clientHeight
+  const breakdown = $('#breakdown')
+  if (!breakdown.firstElementChild) {
+    const segment = (v: number) =>
+      `<div class="split-row"><div><i class="swatch v${v}"></i>Uniswap v${v}</div><b></b><span></span></div>`
+    breakdown.innerHTML = `<h2>Protocol split</h2>
+      <div class="ticks" aria-hidden="true">${'<i></i>'.repeat(ticks)}</div>
+      ${segment(3)}${segment(4)}<div class="divider"></div>
+      ${line('', '')}${line('', '')}${line('Active pools', '')}`
+  }
+  const boundary = total ? Math.round((split[0] / total) * ticks) : -1
+  const meter = $('#breakdown .ticks')
+  if (meter.dataset.boundary !== String(boundary)) {
+    meter.dataset.boundary = String(boundary)
+    for (let i = 0; i < ticks; i++) {
+      const segment = meter.children[i]!
+      const name = total ? (i < boundary ? 'v3' : 'v4') : ''
+      if (segment.className !== name) segment.className = name
+    }
+  }
+  breakdown.querySelectorAll('.split-row').forEach((el, i) => {
+    setText(el.querySelector('b')!, display(split[i]!, metric, i + 3))
+    setText(
+      el.lastElementChild!,
+      total && (metric === 2 || quoted.has(i + 3)) ? shareText((100 * split[i]!) / total) : '—',
+    )
+  })
+  const lines = breakdown.querySelectorAll('.line')
+  let j = 0
+  labels.forEach((label, i) => {
+    if (i === metric) return
+    const row = lines[j++]!
+    setText(row.firstElementChild!, label)
+    setText(row.lastElementChild!, display(totals[i]!, i))
+  })
+  setText(lines[2]!.lastElementChild!, integer(rows.length))
   const step = report.bucketSeconds
   const start = report.end - step * bucketCount
   const first = Math.max(0, Math.min(bucketCount - 1, Math.floor((report.start - start - 1) / step)))
@@ -88,12 +119,16 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
     const t = Math.max(report.start, Math.round(start + step * (first + j * n)))
     return `<text x="${x(j * n)}" y="${h - 4}" text-anchor="${i === 0 ? 'start' : i === count ? 'end' : 'middle'}">${clock(t)}</text>`
   }).join('')
-  const bars = values
-    .map((v, i) => {
-      const bar = v ? Math.max(1.5, (30 * v) / peak) : 0
-      return `<rect x="${x(i) + gap * 0.12}" y="${barBase - bar}" width="${gap * 0.76}" height="${bar}" rx="1" class="bar ${i + first === peakIndex ? 'highest' : ''}"/>`
-    })
-    .join('')
+  // Group the bars by color so even a full window only needs two SVG paths.
+  const strokes = ['', '']
+  for (let i = 0; i < n; i++) {
+    const v = values[i]!
+    if (!v) continue
+    const group = i + first === peakIndex ? 1 : 0
+    const height = Math.max(1.5, (30 * v) / peak)
+    strokes[group] += 'M' + x(i + 0.5).toFixed(2) + ' ' + barBase + 'v-' + height.toFixed(2)
+  }
+  const bars = `<g stroke-width="${gap * 0.76}" stroke="currentColor"><path class="bar" d="${strokes[0]}"/><path class="bar highest" d="${strokes[1]}"/></g>`
   node.setAttribute('aria-valuemin', String(first + 1))
   node.setAttribute('aria-valuenow', '60')
   node.removeAttribute('aria-valuetext')
@@ -127,30 +162,47 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
       <circle cx="${x(peakIndex - first + 1)}" cy="${y(cumulative[peakIndex - first]!)}" r="4" stroke="var(--accent)" fill="var(--panel)" stroke-width="2"/>
       <g id="cursor" visibility="hidden"><path d="M0 0V${barBase}" stroke="currentColor" stroke-dasharray="3 3"/><circle fill="currentColor" stroke="#18191a" stroke-width="2" r="5"/></g>
     </svg>`
-  let index = n - 1
+  let index = n - 1,
+    origin = 0,
+    maxWidth = 0
   const show = (i: number) => {
     const cursor = $('#cursor')
     if (!cursor) return
-    index = Math.max(0, Math.min(n - 1, i))
-    node.setAttribute('aria-valuenow', String(index + first + 1))
+    const next = Math.max(0, Math.min(n - 1, i))
+    if (!tip.hidden && next === index) return
+    index = next
     const pos = x(index + 1),
-      amount = cumulative[index]!
+      value = cumulative[index]!
+    const label = clock(start + (first + index + 1) * step) + ' UTC'
+    const amount = format(value, metric)
+    // Read geometry before updating SVG or text, and only on entry.
+    if (tip.hidden) {
+      origin = node.offsetLeft
+      maxWidth = parseFloat(getComputedStyle(tip).width)
+      tip.style.top = node.offsetTop + 8 + 'px'
+      if (!tip.firstElementChild)
+        tip.innerHTML =
+          '<b></b>' +
+          line('Cumulative', '') +
+          line('Interval', '') +
+          '<small>Open interval ' +
+          icon('upRight') +
+          '</small>'
+    }
+    node.setAttribute('aria-valuenow', String(index + first + 1))
+    node.setAttribute('aria-valuetext', label + ', ' + amount)
     cursor.setAttribute('transform', 'translate(' + pos + ' 0)')
     cursor.setAttribute('visibility', 'visible')
-    $('#cursor circle').setAttribute('cy', String(y(amount)))
-    const end = start + (first + index + 1) * step
-    const label = clock(end) + ' UTC'
-    node.setAttribute('aria-valuetext', label + ', ' + format(amount, metric))
-    tip.hidden = false
-    tip.innerHTML = `<b>${label}</b>${line('Cumulative', format(amount, metric))}${line('Interval', format(values[index]!, metric))}<small>Open interval ${icon('upRight')}</small>`
+    cursor.querySelector('circle')!.setAttribute('cy', String(y(value)))
+    setText(tip.firstElementChild!, label)
+    const fields = tip.querySelectorAll('strong')
+    setText(fields[0]!, amount)
+    setText(fields[1]!, format(values[index]!, metric))
     tip.style.left =
-      node.offsetLeft +
-      Math.max(
-        4,
-        Math.min(w - tip.offsetWidth, pos > w * 0.58 ? pos - tip.offsetWidth - 12 : pos + 12),
-      ) +
+      origin +
+      Math.max(4, Math.min(w - maxWidth, pos > w * 0.58 ? pos - maxWidth - 12 : pos + 12)) +
       'px'
-    tip.style.top = node.offsetTop + 8 + 'px'
+    tip.hidden = false
   }
   const hide = () => {
     tip.hidden = true
@@ -164,8 +216,7 @@ export function draw(rows: Row[], report: Report, metric: number, inspect: (inde
   node.onfocus = () => show(index)
   node.onclick = (e) => {
     if (total) {
-      show(pointer(e))
-      inspect(index + first)
+      inspect(first + Math.max(0, Math.min(n - 1, pointer(e))))
       hide()
     }
   }

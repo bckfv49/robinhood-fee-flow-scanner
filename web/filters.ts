@@ -5,7 +5,7 @@ import {
   type Filters,
   all,
   fields,
-  select,
+  filtered,
   presets,
   presetOf,
   decodeView,
@@ -111,7 +111,7 @@ export function editFilters(
     const button = $<HTMLButtonElement>('#apply')
     button.disabled = !valid
     button.textContent = valid
-      ? 'Show ' + integer(select(d, { ...view, filters: filters() }, pins).length) + ' pools'
+      ? 'Show ' + integer(filtered(d, { ...view, filters: filters() }, pins).length) + ' pools'
       : 'Check values'
   }
   const list = () => {
@@ -133,7 +133,9 @@ export function editFilters(
       screens(view, d, metric)
     }
   }
-  form.oninput = preview
+  form.oninput = (event) => {
+    if (event.target !== title) preview()
+  }
   form.onsubmit = (e) => {
     e.preventDefault()
     apply(filters())

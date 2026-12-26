@@ -1,5 +1,6 @@
 import type { Report, Swap } from '../src/model.ts'
 import { defaultView, select } from '../web/selection.ts'
+import { integer, money, percent } from '../web/format.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -158,6 +159,55 @@ try {
     await p.locator('[data-metric="0"]').click()
     assert.equal(await p.locator('#count').innerText(), String(active.length))
     assert.ok(await p.locator('.movement').first().isVisible())
+    // Check object identity, independent of how fast the CI runner happens to be.
+    const reuse = await p.evaluate(() => {
+      const get = (s: string) => document.querySelector<HTMLElement>(s)!
+      const row = get('#rows tr'),
+        chart = get('#chart svg'),
+        star = get('[data-pin]')
+      star.focus()
+      star.click()
+      const saved = star.getAttribute('aria-pressed') === 'true'
+      const pin =
+        star === document.activeElement && row === get('#rows tr') && chart === get('#chart svg')
+      get('[data-pin]').click()
+      const toggled = (get('[data-pin]').getAttribute('aria-pressed') === 'true') !== saved
+      get('[data-metric="1"]').click()
+      const metric = row === get('#rows tr')
+      get('[data-metric="0"]').click()
+      const plot = get('#chart svg')
+      get('[data-page="1"]').click()
+      const page = plot === get('#chart svg')
+      get('[data-page="-1"]').click()
+      get('[data-sort=bps]').click()
+      const sort = plot === get('#chart svg')
+      get('[data-sort=bps]').click()
+      return { pin, toggled, metric, page, sort }
+    })
+    assert.deepEqual(reuse, { pin: true, toggled: true, metric: true, page: true, sort: true })
+    for (const seconds of [900, 300]) {
+      const report = (await (await fetch(base + '/api/pools?seconds=' + seconds)).json()) as Report
+      await p.locator('[data-window="' + seconds + '"]').click()
+      await p.waitForSelector('[data-window="' + seconds + '"][aria-pressed=true]')
+      const cells = await p.locator('#rows tr').evaluateAll((rows) =>
+        rows.map((row) => [
+          row.getAttribute('data-row'),
+          ...['volume', 'swaps', 'lp', 'tier'].map(
+            (key) =>
+              row
+                .querySelector('.' + key)
+                ?.textContent?.trim()
+                .split(' ')[0],
+          ),
+        ]),
+      )
+      assert.deepEqual(
+        cells,
+        select(report, defaultView())
+          .slice(0, 15)
+          .map((r) => [r.id, money(r.volume), integer(r.swaps), money(r.lp), percent(r.lastFee)]),
+      )
+    }
     await p.locator('#peak').click()
     await p.locator('.result').first().click()
     await p.waitForSelector('.trade a')

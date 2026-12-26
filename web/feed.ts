@@ -1,14 +1,10 @@
 import { Reader, Reorg } from '../src/chain.ts'
 import { defaultRule, historySeconds, type Report, type Page } from '../src/model.ts'
-import { contiguous, type HistoryStore } from './history.ts'
+import { contiguous, type Batch, type HistoryStore } from './history.ts'
 import { summary, evidence } from '../src/ranking.ts'
 
-export const confirmations = 32
-export const interval = 12000
-export const endpoints = [
-  'https://robinhood.rpc.pinax.network',
-  'https://rpc.mainnet.chain.robinhood.com',
-] as const
+import { confirmations, interval, endpoints } from './providers.ts'
+export { confirmations, interval, endpoints } from './providers.ts'
 const providers = ['Pinax', 'Robinhood']
 type Chain = Pick<Reader, 'connect' | 'height' | 'header' | 'scan'> & Partial<Pick<Reader, 'remember'>>
 
@@ -57,13 +53,22 @@ export class BrowserFeed {
     return this.inFlight
   }
 
-  private async restore(tip: number, reader: Chain) {
-    if (!this.storage) return false
+  private async load(): Promise<Batch[]> {
+    if (!this.storage) return []
+    try {
+      return await withTimeout(this.storage.load(this.pages.at(-1)?.to ?? 0))
+    } catch {
+      this.storage = undefined
+      return []
+    }
+  }
+
+  private async restore(tip: number, reader: Chain, cached: Batch[]) {
+    if (!cached.length) return false
     const previous = this.pages.at(-1),
       after = previous?.to ?? 0
     let restored: Page[]
     try {
-      const cached = await withTimeout(this.storage.load(after))
       restored = contiguous(cached, after, tip, Math.floor(Date.now() / 1000))
       if (previous && restored.length) {
         const first = restored[0]!
@@ -98,15 +103,42 @@ export class BrowserFeed {
     this.reports.clear()
   }
 
+  private async tip() {
+    const check = async (reader: Chain, provider: number, connected = false) => {
+      const [head] = await Promise.all([reader.height(), connected ? undefined : reader.connect()])
+      if (!Number.isSafeInteger(head) || head <= confirmations) throw Error('Missing chain tip')
+      return { reader, provider, head }
+    }
+    const primary = check(this.reader, this.provider, this.ready)
+    if (this.ready || this.pages.length || this.failures) return primary
+
+    // Only the first chain and height check can race. Scan exclusively on
+    // the first verified provider, without waiting for a stalled TLS handshake.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const delay = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 1250)
+      primary.catch(() => resolve())
+    })
+    const other = (this.provider + 1) % endpoints.length
+    try {
+      return await Promise.any([
+        primary,
+        delay.then(() => check(this.makeReader(endpoints[other]!), other)),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private async read() {
     const started = Date.now()
-    const reader = this.reader
     try {
-      const [head] = await Promise.all([reader.height(), this.ready ? undefined : reader.connect()])
-      if (!Number.isSafeInteger(head) || head <= confirmations) throw Error('Missing chain tip')
+      const [{ reader, provider, head }, cached] = await Promise.all([this.tip(), this.load()])
+      this.provider = provider
+      this.reader = reader
       this.ready = true
       const height = head - confirmations
-      if (await this.restore(height, reader)) {
+      if (await this.restore(height, reader, cached)) {
         // Count time already spent since the shared scan, allowing for the confirmation lag.
         const age = Math.max(0, Date.now() - this.pages.at(-1)!.end * 1000 - 3500)
         return Math.max(1500, interval - age)
@@ -154,7 +186,7 @@ export class BrowserFeed {
       this.provider = (this.provider + 1) % endpoints.length
       this.reader = this.makeReader(endpoints[this.provider]!)
       this.size = Math.max(16, Math.floor(this.size / 2))
-      return Math.min(60000, interval * 2 ** Math.min(3, this.failures - 1))
+      return this.failures === 1 ? 1500 : Math.min(60000, interval * 2 ** Math.min(3, this.failures - 2))
     }
   }
 
@@ -175,7 +207,7 @@ export class BrowserFeed {
       rule: { ...defaultRule },
     }
   }
-  swaps(id: string, d: Report) {
+  swaps(id: string, d: Pick<Report, 'seconds' | 'block' | 'end' | 'blockHash'>) {
     if (!this.pages.some((p) => p.to === d.block && p.end === d.end && p.hash === d.blockHash))
       throw Error('expired')
     return evidence(this.pages, id, d.seconds, d.end, d.block)

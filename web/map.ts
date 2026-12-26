@@ -31,6 +31,9 @@ function tiles(rows: Row[], x: number, y: number, width: number, height: number)
     tiles(rows.slice(n), x + dx, y + dy, width - dx, height - dy)
   )
 }
+const legend = ['<25%', '25–50%', '50–75%', '75–100%']
+  .map((l, i) => `<span><i class="tone-${i}"></i>${escape(l)}</span>`)
+  .join('')
 export function feeMap(container: HTMLElement, rows: Row[]) {
   const sorted = rows.filter((r) => r.lp !== null && r.lp > 0).sort((a, b) => b.lp! - a.lp!)
   const top = sorted.slice(0, container.clientWidth < 600 ? 12 : 24)
@@ -38,9 +41,16 @@ export function feeMap(container: HTMLElement, rows: Row[]) {
     container.innerHTML = '<div class="empty">No positive, priced LP fees to map</div>'
     return
   }
-  container.innerHTML = `<div class="map-header"><div>Top ${top.length} of ${sorted.length} pools with LP fees · Area shows fees in USD</div>
-    <div class="legend">Top tx share ${['<25%', '25–50%', '50–75%', '75–100%'].map((l, i) => `<span><i class="tone-${i}"></i>${escape(l)}</span>`).join('')}</div>
-    </div><div class="map-tiles"></div>`
-  const canvas = container.querySelector<HTMLElement>('.map-tiles')!
+  let canvas = container.querySelector<HTMLElement>('.map-tiles')
+  if (!canvas) {
+    container.innerHTML =
+      '<div class="map-header"><div></div><div class="legend">Top tx share ' +
+      legend +
+      '</div></div><div class="map-tiles"></div>'
+    canvas = container.querySelector<HTMLElement>('.map-tiles')!
+  }
+  const title = container.querySelector<HTMLElement>('.map-header > div')!
+  const text = `Top ${top.length} of ${sorted.length} pools with LP fees · Area shows fees in USD`
+  if (title.textContent !== text) title.textContent = text
   canvas.innerHTML = tiles(top, 0, 0, canvas.clientWidth, canvas.clientHeight)
 }

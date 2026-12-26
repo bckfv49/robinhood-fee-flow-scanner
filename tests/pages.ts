@@ -51,7 +51,7 @@ try {
     } else throw Error('Unexpected request ' + method)
     return { jsonrpc: '2.0', id, result }
   }
-  await p.route('**/*', async (route) => {
+  await p.context().route('**/*', async (route) => {
     const r = route.request()
     const address = r.url()
     if (address.startsWith(url)) {
@@ -83,6 +83,10 @@ try {
   assert.ok(cover?.endsWith('/scanner.png'))
   assert.deepEqual(await readFile('dist/pages/scanner.png'), await readFile('docs/scanner.png'))
   const block = () => p.locator('#status .block').textContent()
+  assert.ok(
+    p.workers().some((w) => /\/scanner-[^/]+\.js$/.test(w.url())),
+    'Missing background scanner',
+  )
   assert.equal(await block(), 'Block 1,000')
   assert.equal(await p.locator('#recording').count(), 0)
   assert.ok(calls.includes('eth_getLogs') && calls.includes('eth_call'))
@@ -129,6 +133,12 @@ try {
   time += 4
   await p.context().setOffline(false)
   await p.waitForFunction(() => document.querySelector('.block')?.textContent === 'Block 1,150')
+  // Embedders can block workers. The same scanner must still work without one.
+  await p.addInitScript(() => Object.defineProperty(window, 'Worker', { value: undefined }))
+  await p.reload()
+  await p.waitForSelector('#status .live')
+  assert.equal(await block(), 'Block 1,150')
+  assert.equal(p.workers().length, 0)
   const requests = calls.length
   await p.goto(url + 'snapshot.html')
   await p.waitForSelector('tbody tr')
@@ -159,7 +169,7 @@ try {
   assert.equal(calls.length, requests)
   assert.deepEqual(failures, [])
   console.log(
-    'Pages build, mocked RPC polling, pause, verified cache, offline recovery and recording passed',
+    'Pages build, worker and fallback, mocked RPC polling, pause, verified cache, offline recovery and recording passed',
   )
 } finally {
   await browser.close()
