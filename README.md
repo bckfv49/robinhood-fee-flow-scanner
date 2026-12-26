@@ -19,23 +19,23 @@ Find out which Uniswap pools earned the most fees relative to their active liqui
 
 ## Live on GitHub Pages
 
-The first page includes a chart, pool rankings and the underlying swaps. **Snapshot** shows when those trades happened in UTC and how much time they cover. You can search, inspect transactions and export a report while the browser connects. **Live** appears after the scanner verifies network data. An open detail panel keeps its original values until you close it.
+The page opens with a chart and ranked pools. **Snapshot** shows when the data was captured in UTC. You can switch periods, search and export a report while the browser connects. Transaction details load in the background. **Live** appears after the scanner verifies network data. An open detail panel keeps its original values until you close it.
 
 After one successful online visit, browsers that allow storage can reopen the scanner without waiting for GitHub Pages. The saved snapshot, chart, search and trade details work offline. Check the UTC time on **Snapshot** when you return. The scanner requests live blocks as soon as it has a connection. A first visit or a visit after clearing site data still needs GitHub Pages.
 
 The browser checks for updates in the background. It verifies the page and its assets together before switching versions once the previous tabs close. The cache covers only the scanner and its static assets.
 
-GitHub Actions attempts to refresh the opening snapshot every 20 minutes from 480 confirmed blocks. If both providers fail, it retries with 120 blocks. A scheduled run keeps the published version if neither provider returns a complete, verified capture. Check the timestamp for freshness. The snapshot stays separate from live history and from the longer [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html).
+GitHub Actions schedules a refresh every five minutes. Jobs can start late. A scheduled run keeps the last published page if it cannot verify a new hour of swaps. Check the UTC time and block number for freshness. The [example recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) stays fixed.
 
-**1m, 5m, 15m and 1h** use four reports calculated together from the same blocks. Switching between prepared periods works even when an RPC request stalls. While the latest blocks are loading, a full period can appear as **Snapshot** with its own UTC timestamp. **Live** uses the verified chain head shown beside it.
+**1m, 5m, 15m and 1h** share one cutoff block. A build with a verified hour embeds all four reports in the HTML, so the first visit can show full charts even if both RPCs and the separate archive are slow.
 
-The hourly archive downloads separately from the opening screen. The scanner fetches missing blocks and checks parent hashes before joining the two ranges. When no recent archive is available, the browser reads older blocks directly, starting with five minutes and extending the range on demand. Public rate limits can slow this step.
+The browser downloads raw swaps and checks the latest blocks in parallel. For gaps of up to 5,600 blocks it requests the missing range in one scan. It verifies the parent hash and timestamps before joining the two ranges. When no recent archive is available, a short dated snapshot covers the opening screen while the browser reads blocks directly. Public rate limits can slow this step.
 
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
 The scanner reads blocks and calculates fees in a Web Worker so you can keep using the table during updates. If the browser blocks workers, the same scanner runs in the tab.
 
-On startup, the scanner checks the chain ID and latest block on [Pinax](https://pinax.network/chain/robinhood). If that check fails or takes over 1.25 seconds, it also checks the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/). Only the first verified provider scans the initial blocks. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically.
+On startup, the scanner checks the chain ID and latest block on [Pinax](https://pinax.network/chain/robinhood). If that check fails or takes over 250 ms, it also checks the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/). Only the first verified provider scans the initial blocks. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically.
 
 Choose **Pause** to hold the displayed block while the tab keeps scanning, then **Resume** to catch up. Changing the time window also resumes updates.
 
@@ -60,7 +60,7 @@ Open [localhost:4663](http://127.0.0.1:4663). The indexer checks the chain ID an
 | `npm run replay` | Serve a fixed mainnet recording with external services disabled |
 | `npm run pages` | Render the first screen in Chrome or Chromium using the bundled recording, then write the site to `dist/pages/` |
 | `node scripts/history.ts` | Prepare an optional compressed hour of linked swaps before building Pages |
-| `node scripts/opening.ts` followed by `npm run pages -- --fresh` | Build with a recent public snapshot without replacing the example recording |
+| `node scripts/opening.ts`, `node scripts/history.ts --reuse`, then `npm run pages -- --fresh` | Capture confirmed swaps and build all four opening reports without replacing the example recording |
 | `npm run standalone` | Build `dist/fee-flow.html` with the recording, chart, fonts and explorer links in one file |
 | `npm run capture` | Record about 15 minutes of fresh activity and replace the bundled snapshot on completion |
 | `npm run verify:chain` | Compare a recorded USDG swap from each protocol with its original transaction receipt |

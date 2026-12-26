@@ -1,10 +1,14 @@
 import { defaultRule, type Page, type Report } from '../src/model.ts'
 import { evidence, summary } from '../src/ranking.ts'
 import { scan, scope } from './bridge.ts'
-import { interval } from './providers.ts'
+import { unpackPeriods } from './periods.ts'
+import { interval, maxGap } from './providers.ts'
 
 let reports = new Map<number, Report>()
-const recorded = new Map<number, Report>()
+const embedded = document.getElementById('periods')?.textContent
+const recorded = new Map(
+  (embedded ? unpackPeriods(JSON.parse(embedded)) : []).map((r) => [r.seconds, r]),
+)
 let preload = document.documentElement.hasAttribute('data-history')
 // This small, dated recording is only for the first screen. It is never
 // appended to the worker's verified history or written to IndexedDB.
@@ -45,10 +49,18 @@ async function read() {
       if (document.hidden || !navigator.onLine) return interval
       if (preload) {
         preload = false
-        void scan({ kind: 'preload' })
+        void scan({
+          kind: 'preload',
+          anchor: recorded.get(3600)?.block,
+          hash: recorded.get(3600)?.blockHash,
+        })
           .then((rows) => {
+            const head = rows[0]
+            if (!head) return
+            const previous = recorded.get(head.seconds)
+            if (previous && (head.end < previous.end || head.block < previous.block)) return
             for (const report of rows) recorded.set(report.seconds, report)
-            if (rows.length) notify()
+            notify()
           })
           .catch(() => {})
       }
@@ -127,7 +139,11 @@ async function extend(seconds: number) {
 export async function pools(seconds: number, current?: Report) {
   const value = reports.get(seconds)
   const online = navigator.onLine && !reconnecting
-  const target = Math.max(300, seconds)
+  const anchor = recorded.get(3600)?.block
+  const target =
+    anchor && value && anchor < value.block && value.block - anchor <= maxGap
+      ? 3600
+      : Math.max(300, seconds)
   if (online && !current && value?.mode === 'live' && value.availableSeconds <= target)
     void extend(target)
 
@@ -138,9 +154,12 @@ export async function pools(seconds: number, current?: Report) {
     snapshot &&
     (current?.archived ||
       (!current &&
-        (!value || (value.availableSeconds <= seconds && snapshot.block <= value.block)) &&
-        snapshot.end <= Date.now() / 1000 + 5 &&
-        snapshot.end > Date.now() / 1000 - 3600))
+        navigator.onLine &&
+        (!value ||
+          (value.availableSeconds <= seconds &&
+            snapshot.block <= value.block &&
+            snapshot.end > Date.now() / 1000 - 3600)) &&
+        snapshot.end <= Date.now() / 1000 + 5))
   ) {
     return {
       ...snapshot,

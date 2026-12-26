@@ -241,7 +241,7 @@ export class Reader {
       this.known.set(id, pool)
       return pool
     }
-    const pools = await groups(ids, this.compact ? 80 : 32, load)
+    const pools = await groups(ids, this.compact ? 160 : 32, load)
     return pools.filter((p): p is Pool => !!p)
   }
 
@@ -257,7 +257,7 @@ export class Reader {
     }
   }
 
-  async scan(from: number, to: number, previous?: Hex): Promise<Page> {
+  async scan(from: number, to: number, previous?: Hex, prior?: () => Page[]): Promise<Page> {
     this.trimCaches()
     const blockNumber = BigInt(to)
     const readLogs = () =>
@@ -279,6 +279,18 @@ export class Reader {
       this.compact && !previous ? readLogs() : undefined,
     ])
     if (previous && first.parent !== previous) throw new Reorg()
+    // The archive may have arrived while fetching logs. Reuse token and
+    // pool metadata only after the first live header confirms its boundary.
+    const history = prior?.()
+    const anchor = history?.at(-1)
+    if (
+      history &&
+      anchor &&
+      anchor.to + 1 === from &&
+      anchor.hash === first.parent &&
+      anchor.end <= first.time
+    )
+      this.remember(history)
     const logs = initial ?? (await readLogs())
     if (logs.length >= 10000) throw Error('Reduce page size')
     const keys = new Map<Hex, Key>(),

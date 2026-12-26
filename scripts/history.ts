@@ -75,7 +75,7 @@ async function capture() {
     if (to < from || Date.now() >= deadline) break
     let page: Page
     try {
-      page = await read(() => reader.scan(from, to))
+      page = await read(() => reader.scan(from, to, undefined, () => saved))
     } catch (error) {
       if (!(error instanceof Error) || !oversized(error) || size <= 700) throw error
       size = Math.floor(size / 2)

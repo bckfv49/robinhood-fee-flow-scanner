@@ -1,10 +1,10 @@
 import { Backfill } from './backfill.ts'
 import { Reader, Reorg } from '../src/chain.ts'
 import { defaultRule, historySeconds, type Report, type Page } from '../src/model.ts'
-import { contiguous, type Batch, type HistoryStore } from './history.ts'
+import { contiguous, linked, type Batch, type HistoryStore } from './history.ts'
 import { summary, evidence } from '../src/ranking.ts'
 
-import { confirmations, interval, endpoints } from './providers.ts'
+import { confirmations, interval, endpoints, maxGap } from './providers.ts'
 export { confirmations, interval, endpoints } from './providers.ts'
 const providers = ['Pinax', 'Robinhood']
 type Chain = Pick<Reader, 'connect' | 'height' | 'header' | 'scan'> & Partial<Pick<Reader, 'remember'>>
@@ -64,7 +64,9 @@ export class BrowserFeed {
 
   private initial?: Promise<Batch[]>
 
-  async preload() {
+  private anchor?: number
+  async preload(anchor?: number) {
+    this.anchor = anchor
     // Share the initial database read with the live poll. A returning visitor
     // with an hour already on disk doesn't need another archive download.
     const cached = await (this.initial ??= this.load())
@@ -85,7 +87,7 @@ export class BrowserFeed {
   private async prepend(seconds: number) {
     const first = this.pages[0]
     if (!first || this.failures) return false
-    const older = await this.history.previous(this.pages, seconds)
+    const older = await this.history.previous(this.pages, seconds, this.provider)
     // A concurrent live scan can append data or replace the entire chain.
     if (!older.length || first !== this.pages[0]) return false
     const boundary = older.at(-1)!
@@ -166,7 +168,7 @@ export class BrowserFeed {
     // the first verified provider, without waiting for a stalled TLS handshake.
     let timer: ReturnType<typeof setTimeout> | undefined
     const delay = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, 1250)
+      timer = setTimeout(resolve, 250)
       primary.catch(() => resolve())
     })
     const other = (this.provider + 1) % endpoints.length
@@ -204,13 +206,37 @@ export class BrowserFeed {
         return interval
       }
       const resume = previous && height - previous.to <= 1800
-      const from = resume ? previous.to + 1 : Math.max(1, height - Math.min(this.size, 96) + 1)
-      const to = Math.min(height, from + this.size - 1)
-      const next = await reader.scan(from, to, resume ? previous.hash : undefined)
+      // The embedded block is a range hint, never proof of continuity. Request
+      // the entire gap once, falling back to a small scan after an RPC error.
+      const anchor = this.anchor && (this.history.available().at(-1)?.to ?? this.anchor)
+      this.anchor = undefined
+      const bridge =
+        !previous &&
+        !this.failures &&
+        anchor &&
+        Number.isSafeInteger(anchor) &&
+        anchor > 0 &&
+        anchor < height &&
+        height - anchor <= maxGap
+      const from = resume
+        ? previous.to + 1
+        : bridge
+          ? anchor + 1
+          : Math.max(1, height - Math.min(this.size, 96) + 1)
+      const to = bridge ? height : Math.min(height, from + this.size - 1)
+      const next = await reader.scan(
+        from,
+        to,
+        resume ? previous.hash : undefined,
+        bridge ? () => this.history.available() : undefined,
+      )
       if (resume && next.start < previous.end) throw new Reorg()
       if (!resume) this.pages = []
       this.pages.push(next)
       this.trim()
+      // When the archive won the race, publish a single complete update.
+      const saved = this.history.available().at(-1)
+      if (bridge && saved && linked(saved, next)) await this.prepend(3600)
       if (this.storage) {
         try {
           await withTimeout(

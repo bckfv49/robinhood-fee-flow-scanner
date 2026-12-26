@@ -1,11 +1,12 @@
 import { replay, evidence } from '../src/ranking.ts'
 import { windows, type Report, type Swap, type Page } from '../src/model.ts'
+import { downloadHistory } from './backfill.ts'
 import { BrowserFeed } from './feed.ts'
 import { browserHistory } from './history.ts'
 
 export type Snapshot = Pick<Report, 'seconds' | 'block' | 'blockHash' | 'end' | 'from' | 'archived'>
 export type Request =
-  | { kind: 'preload' }
+  | { kind: 'preload'; anchor?: number; hash?: Report['blockHash'] }
   | { kind: 'update' }
   | { kind: 'history'; seconds: number }
   | { kind: 'swaps'; pool: string; at: Snapshot }
@@ -26,7 +27,7 @@ export interface Call {
 export type Reply = { id: number; value: Result[keyof Result] } | { id: number; error: string }
 
 let feed: BrowserFeed | undefined
-let archive: Page[] = []
+let loading: Promise<Page[]> | undefined
 
 // Send all periods in one message. Shared rows for short histories are
 // cloned only once, and a switch never has to wait on this worker.
@@ -40,14 +41,16 @@ export async function execute({ scope, id, request }: Call): Promise<Reply> {
   try {
     feed ??= new BrowserFeed(undefined, browserHistory(scope))
     switch (request.kind) {
-      case 'preload':
-        archive = await feed.preload()
+      case 'preload': {
+        const archive = await (loading ??= feed.preload(request.anchor))
         return {
           id,
-          value: archive.length
-            ? windows.map((seconds) => ({ ...replay(archive, seconds), archived: true }))
-            : [],
+          value:
+            archive.length && archive.at(-1)!.hash !== request.hash
+              ? windows.map((seconds) => ({ ...replay(archive, seconds), archived: true }))
+              : [],
         }
+      }
       case 'update':
         return { id, value: { delay: await feed.update(), reports: reports(feed) } }
       case 'history':
@@ -55,7 +58,16 @@ export async function execute({ scope, id, request }: Call): Promise<Reply> {
       case 'swaps':
         if (request.at.archived) {
           const { blockHash, seconds, end, block } = request.at
-          if (archive.at(-1)?.hash !== blockHash) throw Error('expired')
+          // A returning visitor with a recent hour on disk may have skipped this file.
+          const pending = loading
+          let archive = await pending?.catch(() => [])
+          // Pages may serve an older archive during a rollout. Revalidate it
+          // on demand and never show transactions for a different snapshot.
+          if (archive?.at(-1)?.hash !== blockHash) {
+            if (pending === loading) loading = downloadHistory()
+            archive = await loading!
+          }
+          if (!archive || archive.at(-1)?.hash !== blockHash) throw Error('expired')
           return { id, value: evidence(archive, request.pool, seconds, end, block) }
         }
         return { id, value: feed.swaps(request.pool, request.at) }

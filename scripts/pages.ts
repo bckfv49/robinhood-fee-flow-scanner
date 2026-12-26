@@ -1,6 +1,7 @@
 import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
-import type { Page } from '../src/model.ts'
+import { packPeriods } from '../web/periods.ts'
+import { windows, type Page } from '../src/model.ts'
 import { prerender } from './prerender.ts'
 import { validArchive } from '../web/history.ts'
 import { cacheScript } from './cache.ts'
@@ -60,8 +61,17 @@ const report = replay(recording, 300)
 const opening: Page[] = process.argv.includes('--fresh')
   ? JSON.parse(await readFile('dist/opening.json', 'utf8'))
   : recording.slice(-4)
-// The optional archive loads on the worker, separately from the first paint.
-let archive = false
+// Give the first document all four reports. The raw transactions load separately.
+function data(id: string, value: unknown) {
+  return (
+    '<script type="application/json" id="' +
+    id +
+    '">' +
+    JSON.stringify(value).replaceAll('<', '\\u003c') +
+    '</script>'
+  )
+}
+let periods = ''
 if (process.argv.includes('--fresh') || process.argv.includes('--archive')) {
   const packed = await readFile('dist/history.json.gz').catch(() => undefined)
   if (packed) {
@@ -72,13 +82,15 @@ if (process.argv.includes('--fresh') || process.argv.includes('--archive')) {
     const reference = process.argv.includes('--fresh') ? opening.at(-1)!.end : Date.now() / 1000
     if (Math.abs(end - reference) < 3600) {
       await writeFile(dir + '/history.json.gz', packed)
-      archive = true
+      periods = data(
+        'periods',
+        packPeriods(windows.map((seconds) => ({ ...replay(pages, seconds), archived: true }))),
+      )
     }
   }
 }
 // Keep the visible screen first in the response. Escape markup in token names
 // even though this is a non-executable JSON data block.
-const payload = JSON.stringify(opening).replaceAll('<', '\\u003c')
 const styles = await readFile(dir + '/' + asset('.css'), 'utf8')
 const view = defaultView()
 const html = (await readFile('web/index.html', 'utf8'))
@@ -88,13 +100,16 @@ const html = (await readFile('web/index.html', 'utf8'))
   .replace('/app.js', asset('.js'))
   .replace(/<link rel="stylesheet"[^>]+>/, () => '<style>' + styles + '</style>')
   .replace('/geist.woff2', asset('.woff2'))
-  .replace('<html lang="en">', archive ? '<html lang="en" data-history>' : '<html lang="en">')
-  .replace('<head>', '<head>\n    <link rel="preconnect" href="' + endpoints[0] + '" crossorigin />')
-  .replace('<title>', '<meta name="referrer" content="no-referrer" />\n    <title>')
+  .replace('<html lang="en">', periods ? '<html lang="en" data-history>' : '<html lang="en">')
   .replace(
-    '</body>',
-    () => '<script type="application/json" id="opening">' + payload + '</script></body>',
+    '<head>',
+    '<head>' +
+      endpoints
+        .map((endpoint) => '\n    <link rel="preconnect" href="' + endpoint + '" crossorigin />')
+        .join(''),
   )
+  .replace('<title>', '<meta name="referrer" content="no-referrer" />\n    <title>')
+  .replace('</body>', () => data('opening', opening) + periods + '</body>')
 const initial = await prerender(html, asset('.js'), moduleURL, asset('.woff2'))
 await Promise.all([
   writeFile(dir + '/index.html', initial),

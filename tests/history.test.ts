@@ -166,6 +166,61 @@ test('a verified archive needs only the missing blocks, never a repeated downloa
   assert.equal(restored.report(3600, true).rows[0]!.swaps, 3600)
 })
 
+test('a cold visit scans the gap once while the complete archive is in flight', async (t) => {
+  const { feed, scans, create } = setup()
+  const anchor = tip - 120
+  const archive = page(tip - 3900, anchor)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const request = t.mock.method(globalThis, 'fetch', async () => {
+    await gate
+    return new Response(gzipSync(JSON.stringify([archive])))
+  })
+  const preload = feed.preload(anchor)
+  await feed.update()
+  assert.equal(feed.report(60, true).rows[0]!.swaps, 60)
+  const pending = feed.extend(3600)
+  release()
+  await preload
+  assert.ok(await pending)
+  for (const seconds of windows) {
+    const report = feed.report(seconds, true)
+    assert.equal(report.rows[0]!.swaps, seconds)
+    assert.equal(report.end, tip)
+    assert.equal(feed.swaps(pool.id, report).length, seconds)
+  }
+  const restored = create()
+  await Promise.all([restored.preload(anchor), restored.update()])
+  assert.equal(restored.report(3600, true).rows[0]!.swaps, 3600)
+  assert.deepEqual(scans, [[anchor + 1, tip]])
+  assert.equal(request.mock.callCount(), 1)
+})
+
+test('an already available hour is joined before the first live reports leave the worker', async (t) => {
+  const { feed, scans } = setup()
+  const anchor = tip - 1300
+  const archive = page(tip - 5000, anchor)
+  t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(JSON.stringify([archive]))))
+  await feed.preload(anchor)
+  await feed.update()
+  assert.deepEqual(scans, [[anchor + 1, tip]])
+  assert.equal(feed.report(3600, true).rows[0]!.swaps, 3600)
+  assert.equal(await feed.extend(3600), false)
+})
+
+test('an embedded block number never joins a mismatched chain', async (t) => {
+  const { feed, scans } = setup()
+  const anchor = tip - 400
+  const archive = { ...page(tip - 4000, anchor), hash: hex(0) }
+  t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(JSON.stringify([archive]))))
+  await Promise.all([feed.preload(anchor), feed.update()])
+  assert.equal(await feed.extend(3600), false)
+  assert.equal(feed.report(3600, true).availableSeconds, 400)
+  assert.deepEqual(scans, [[anchor + 1, tip]])
+})
+
 test('a one-item RPC response is matched by ID and multi-call batches stay intact', async (t) => {
   let reply: unknown = { id: 1, result: 'ok' }
   const requests: unknown[] = []

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { gzipSync } from 'node:zlib'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { encodeAbiParameters, parseAbiParameters, toHex } from 'viem'
 import { endpoints, confirmations } from '../web/feed.ts'
-import { summary } from '../src/ranking.ts'
+import { unpackPeriods } from '../web/periods.ts'
+import { replay, summary } from '../src/ranking.ts'
 import { aggregate } from '../web/market.ts'
 import { integer, money } from '../web/format.ts'
 import { select, defaultView } from '../web/selection.ts'
-import { defaultRule, type Page } from '../src/model.ts'
+import { defaultRule, windows, type Page } from '../src/model.ts'
 
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || undefined })
 try {
@@ -41,6 +42,8 @@ try {
   const scanAttempts: string[] = []
   let hour: Buffer | undefined
   let interruptLogs = false
+  let stalled = false
+  let oldArchive: Buffer | undefined
   function rpc({ id, method, params }: { id: number; method: string; params: unknown[] }) {
     calls.push(method)
     let result: unknown
@@ -71,19 +74,22 @@ try {
       const name = address.slice(url.length) || 'index.html'
       assert.match(name, /^[a-zA-Z0-9._-]+$/)
       if (name === 'history.json.gz') {
-        return hour ? route.fulfill({ contentType: mime.gz, body: hour }) : route.abort()
+        if (stalled) return
+        const archive = oldArchive ?? hour ?? archiveBytes
+        oldArchive = undefined
+        return archive ? route.fulfill({ contentType: mime.gz, body: archive }) : route.abort()
       }
       if (hour && name === 'index.html')
         return route.fulfill({
           contentType: mime.html,
-          body: raw.replace('<html ', '<html data-history '),
+          body: raw.replace(periodsPattern, '').replace('<html ', '<html data-history '),
         })
       return route.fulfill({
         contentType: mime[name.split('.').at(-1)!],
         body: await readFile('dist/pages/' + name),
       })
     }
-    if (hour) return // Hold both providers while a dated archive is available.
+    if (hour || stalled) return // Hold both providers while a dated archive is available.
     const host = new URL(address).origin
     if (!endpoints.some((x) => x === host)) {
       failures.push('Unexpected request ' + address)
@@ -112,9 +118,13 @@ try {
   })
   // The document alone must be useful, even if scripts and both RPCs stall.
   const raw = await readFile('dist/pages/index.html', 'utf8')
-  const saved: Page[] = JSON.parse(
-    raw.match(/<script type="application\/json" id="opening">([^<]+)<\/script>/)![1]!,
-  )
+  const periodsPattern = /<script type="application\/json" id="periods">([^<]+)<\/script>/
+  const inline = raw.match(periodsPattern)?.[1]
+  assert.equal(!!inline, raw.includes(' data-history'))
+  const archiveBytes = inline ? await readFile('dist/pages/history.json.gz') : undefined
+  const saved: Page[] = archiveBytes
+    ? JSON.parse(gunzipSync(archiveBytes).toString())
+    : JSON.parse(raw.match(/<script type="application\/json" id="opening">([^<]+)<\/script>/)![1]!)
   const report = {
     ...summary(saved, 300, true),
     mode: 'replay' as const,
@@ -144,6 +154,30 @@ try {
     assert.ok(await staticPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
   await staticPage.close()
+  if (inline) {
+    // All four reports must survive the very first visit without a response
+    // from either RPC or even the separate file containing the raw swaps.
+    const expected = windows.map((seconds) => ({ ...replay(saved, seconds), archived: true }))
+    assert.deepEqual(unpackPeriods(JSON.parse(inline)), JSON.parse(JSON.stringify(expected)))
+    stalled = true
+    const frozen = await context.newPage()
+    frozen.on('pageerror', (error) => failures.push(error.message))
+    frozen.setDefaultTimeout(4000)
+    await frozen.goto(url + '#seconds=3600&metric=1')
+    await frozen.waitForSelector('[data-metric="1"][aria-pressed=true]')
+    for (const window of expected) {
+      await frozen.locator('[data-window="' + window.seconds + '"]').click()
+      assert.equal(await frozen.innerText('#status .mode'), 'Snapshot')
+      assert.equal(await frozen.innerText('#status .block'), 'Block ' + integer(window.block))
+      assert.equal(
+        await frozen.innerText('#amount'),
+        money(aggregate(select(window, defaultView()), 1).total),
+      )
+      assert.equal(await frozen.locator('#chart svg:visible').count(), 1)
+    }
+    await frozen.close()
+    stalled = false
+  }
   await p.clock.install()
   await p.goto(url)
   await p.waitForSelector('#status .live')
@@ -244,6 +278,8 @@ try {
   assert.equal(calls.length, requests)
   // A node can answer the chain check and then stall on logs. Use a fresh
   // history and interrupt the first scan on both nodes, in turn.
+  // Simulate an edge still serving the previous deployment's archive.
+  if (inline && saved.length > 1) oldArchive = gzipSync(JSON.stringify(saved.slice(0, -1)))
   interruptLogs = true
   const cold = await context.newPage()
   cold.on('pageerror', (error) => failures.push(error.message))
@@ -307,6 +343,18 @@ try {
     })),
   }
   hour = gzipSync(JSON.stringify([archive]))
+  if (inline) {
+    // A cached page can open in map view and receive a newer archive before
+    // the table is first shown. Old HTML rows must not replace the new values.
+    const map = await context.newPage()
+    map.setDefaultTimeout(5000)
+    await map.goto(url + '#layout=map&seconds=300')
+    await map.waitForSelector('[data-layout="1"][aria-pressed=true]')
+    await map.waitForFunction(() => document.querySelector('.block')?.textContent === 'Block 4,000')
+    await map.locator('[data-layout="0"]').click()
+    assert.equal(await map.locator('#rows .swaps').first().innerText(), '4')
+    await map.close()
+  }
   const slow = await context.newPage()
   slow.setDefaultTimeout(7500)
   slow.on('pageerror', (error) => failures.push(error.message))

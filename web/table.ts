@@ -130,7 +130,8 @@ export function renderRows(visible: Row[], view: View, pins: Set<string>, report
   heading(view)
   const body = $('#rows')
   // Adopt the rows already painted from HTML only for that exact time window.
-  if (report.opening && report.seconds === 300 && !cache.size && body.children.length) {
+  const source = report.blockHash + '/' + report.from + '/' + report.seconds
+  if (report.opening && body.dataset.source === source && !cache.size && body.children.length) {
     const byId = new Map(report.rows.map((r) => [r.id, r]))
     for (const node of body.querySelectorAll('tr')) {
       const row = byId.get(node.dataset.row as Row['id'])
@@ -140,6 +141,7 @@ export function renderRows(visible: Row[], view: View, pins: Set<string>, report
       }
     }
   }
+  if (report.opening) body.dataset.source = source
   const nodes = visible.slice(start, start + perPage).map((r) => rowNode(r, pins.has(r.id), report))
   const keep = new Set<Element>(nodes)
   for (const node of Array.from(body.children)) if (!keep.has(node)) node.remove()

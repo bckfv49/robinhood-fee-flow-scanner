@@ -3,7 +3,7 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: '7,27,47 * * * *'
+    - cron: '2-57/5 * * * *'
 permissions:
   contents: read
 jobs:
@@ -59,7 +59,7 @@ jobs:
       - name: Prepare the hourly history archive
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
-        run: node scripts/history.ts
+        run: node scripts/history.ts --reuse
       - name: Build Pages with a dated recording when RPC is unavailable
         run: |
           if [[ "${{ steps.opening.outcome }}" == "success" ]]; then
@@ -112,8 +112,7 @@ jobs:
         id: opening
         run: |
           npm ci --ignore-scripts
-          if node scripts/opening.ts; then
-            node scripts/history.ts --reuse || echo "History will load directly from the RPC provider."
+          if node scripts/opening.ts && node scripts/history.ts --reuse; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "No verified update. Keeping the last published page."

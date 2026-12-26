@@ -79,7 +79,9 @@ test('a late primary cannot displace the verified backup or duplicate the first 
   })
   const pending = feed.update()
   assert.deepEqual(reads, [endpoints[0]])
-  t.mock.timers.tick(1250)
+  t.mock.timers.tick(249)
+  assert.deepEqual(reads, [endpoints[0]])
+  t.mock.timers.tick(1)
   await pending
   assert.equal(feed.report(60, true, 1000).webRpc, 'Robinhood')
   release()

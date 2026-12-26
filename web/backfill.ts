@@ -8,6 +8,7 @@ import { endpoints } from './providers.ts'
 export async function downloadHistory() {
   const response = await fetch(new URL('./history.json.gz', import.meta.url), {
     signal: AbortSignal.timeout(12000),
+    cache: 'no-cache',
     credentials: 'omit',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
@@ -28,13 +29,17 @@ export class Backfill {
   private readers = new Map<string, Source>()
   private size = 2800
   private saved: Page[] = []
+  private pending?: Promise<Page[]>
 
   constructor(create?: (url: string) => Source) {
     this.create = create ?? ((url) => new Reader(url, true, 7000))
   }
 
-  async preload() {
-    this.saved = await downloadHistory()
+  preload() {
+    return (this.pending ??= downloadHistory().then((pages) => (this.saved = pages)))
+  }
+
+  available() {
     return this.saved
   }
 
@@ -43,9 +48,12 @@ export class Backfill {
     let reader = this.readers.get(key)
     if (!reader) {
       reader = this.create(url)
-      await reader.connect()
       const anchor = this.saved.at(-1)
-      if (anchor && anchor.to < pages[0]!.from && (await reader.header(anchor.to)).hash === anchor.hash)
+      const [, header] = await Promise.all([
+        reader.connect(),
+        anchor && anchor.to < pages[0]!.from ? reader.header(anchor.to) : undefined,
+      ])
+      if (anchor && header?.hash === anchor.hash && header.time === anchor.end)
         reader.remember?.(this.saved)
       reader.remember?.(pages)
       this.readers.set(key, reader)
@@ -68,12 +76,14 @@ export class Backfill {
     return page
   }
 
-  async previous(pages: Page[], seconds: number) {
+  async previous(pages: Page[], seconds: number, provider: number) {
     const first = pages[0]!
     const latest = pages.at(-1)!
     const missing = seconds - (latest.end - first.start)
     if (missing <= 0 || first.from <= 1) return []
 
+    // Do not request ranges that are already in flight from Pages.
+    await this.pending?.catch(() => {})
     const archive = this.saved
     const anchor = archive.findLast((p) => p.to < first.from && p.end > latest.end - 3600)
     const gap = first.from - 1 - (anchor?.to ?? 0)
@@ -94,9 +104,9 @@ export class Backfill {
     const results = await Promise.allSettled(
       ranges.map(async ({ from, to }, i) => {
         const recent = latest.end - first.start + (i * this.size) / 8 < 480
-        const primary = recent && !anchor ? 1 : 0
+        const primary = recent ? provider : 0
         try {
-          return await this.range(endpoints[primary], i, pages, from, to)
+          return await this.range(endpoints[primary]!, i, pages, from, to)
         } catch (error) {
           if (!recent) throw error
           return this.range(endpoints[primary ? 0 : 1], i, pages, from, to)
