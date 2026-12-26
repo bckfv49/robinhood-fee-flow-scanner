@@ -30,7 +30,9 @@ export function estimate(pool: Pool, trade: Trade, packed: number, eth: number |
     return null
   const v3 = pool.version === 3
   const cut = v3 ? (packed >> (4 * input)) & 15 : (packed >> (12 * input)) & 4095
-  const protocol = v3 && cut ? fee / cut : cut
+  // A v4 Swap emits the total fee at execution. A zero fee rules out any
+  // protocol cut, even if the pool enabled one later in the same scan.
+  const protocol = v3 && cut ? fee / cut : fee === 0 ? 0 : cut
   if (protocol > fee) return null
 
   // Keep the price and liquidity in raw token units. Decimals cancel for the ratio.

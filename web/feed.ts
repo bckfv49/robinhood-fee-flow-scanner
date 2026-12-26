@@ -207,12 +207,12 @@ export class BrowserFeed {
       }
       const resume = previous && height - previous.to <= 1800
       // The embedded block is a range hint, never proof of continuity. Request
-      // the entire gap once, falling back to a small scan after an RPC error.
+      // the whole gap on the first attempt and keep it for one provider
+      // failover. If both fail, retry with a small range.
       const anchor = this.anchor && (this.history.available().at(-1)?.to ?? this.anchor)
-      this.anchor = undefined
       const bridge =
         !previous &&
-        !this.failures &&
+        this.failures < 2 &&
         anchor &&
         Number.isSafeInteger(anchor) &&
         anchor > 0 &&
@@ -230,10 +230,12 @@ export class BrowserFeed {
         resume ? previous.hash : undefined,
         bridge ? () => this.history.available() : undefined,
       )
+      this.anchor = undefined
       if (resume && next.start < previous.end) throw new Reorg()
       if (!resume) this.pages = []
       this.pages.push(next)
       this.trim()
+      this.failures = 0
       // When the archive won the race, publish a single complete update.
       const saved = this.history.available().at(-1)
       if (bridge && saved && linked(saved, next)) await this.prepend(3600)
@@ -246,13 +248,13 @@ export class BrowserFeed {
           this.storage = undefined
         }
       }
-      this.failures = 0
       this.lastSource = this.provider
       this.size = Math.min(360, this.size + 48)
       return to < height ? 3000 : Math.max(1500, interval - (Date.now() - started))
     } catch (error) {
       this.ready = false
       if (error instanceof Reorg) {
+        this.anchor = undefined
         this.pages = []
         this.reports.clear()
         this.reader = this.makeReader(endpoints[this.provider]!)

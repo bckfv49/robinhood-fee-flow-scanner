@@ -54,7 +54,14 @@ function page(from: number, to: number): Page {
 function setup() {
   const cache = new Map<number, Batch>()
   const scans: [number, number][] = []
-  const state = { tip, fork: false, wrongParent: false, hold: Promise.resolve(), offline: false }
+  const state = {
+    tip,
+    fork: false,
+    wrongParent: false,
+    failFirst: false,
+    hold: Promise.resolve(),
+    offline: false,
+  }
   const create = () =>
     new BrowserFeed(
       (url) => ({
@@ -69,6 +76,7 @@ function setup() {
         },
         async scan(from, to) {
           scans.push([from, to])
+          if (state.failFirst && url === endpoints[0]) throw Error('RPC unavailable')
           if (to < tip) await state.hold
           else if (state.fork) throw new Reorg()
           const batch = page(from, to)
@@ -208,6 +216,24 @@ test('an already available hour is joined before the first live reports leave th
   assert.deepEqual(scans, [[anchor + 1, tip]])
   assert.equal(feed.report(3600, true).rows[0]!.swaps, 3600)
   assert.equal(await feed.extend(3600), false)
+})
+
+test('a backup provider can complete the entire cold gap after a failed scan', async (t) => {
+  const { feed, scans, state } = setup()
+  state.failFirst = true
+  const anchor = tip - 600
+  const archive = page(tip - 5000, anchor)
+  t.mock.method(globalThis, 'fetch', async () => new Response(gzipSync(JSON.stringify([archive]))))
+  await feed.preload(anchor)
+  assert.equal(await feed.update(), 500)
+  assert.equal(feed.hasBlock, false)
+  await feed.update()
+  assert.equal(feed.report(3600, true).webRpc, 'Robinhood')
+  assert.equal(feed.report(3600, true).rows[0]!.swaps, 3600)
+  assert.deepEqual(scans, [
+    [anchor + 1, tip],
+    [anchor + 1, tip],
+  ])
 })
 
 test('an embedded block number never joins a mismatched chain', async (t) => {

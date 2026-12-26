@@ -53,6 +53,18 @@ test('v4 token1 input uses upper bits, protocol-only fee can leave zero', () => 
   assert.equal(result.input, 1)
   assert.equal(result.lp, 0)
 })
+test('a later v4 protocol fee cannot erase earlier zero-fee swaps from a larger scan', () => {
+  const zero = { ...pool, fee: 0 }
+  for (const swap of [
+    { ...trade, fee: 0 },
+    { ...trade, fee: 0, amount0: 999500000n, amount1: -1000000000n },
+  ]) {
+    const before = estimate(zero, swap, 0, null)!
+    assert.equal(before.volume, 1000)
+    assert.equal(before.lp, 0)
+    assert.deepEqual(estimate(zero, swap, 4097, null), before)
+  }
+})
 test('v3 uses the opposite sign, per-side divisors, and the pool fee', () => {
   const v3 = { ...pool, version: 3 as const, fee: 3000 }
   const out = estimate(v3, trade, 4 + 16 * 6, null)!
