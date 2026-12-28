@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { type Hex, type Page } from '../src/model.ts'
 import type { HistoryStore, Batch } from '../web/history.ts'
 import { Reorg } from '../src/chain.ts'
@@ -7,7 +8,7 @@ import { BrowserFeed, confirmations, endpoints } from '../web/feed.ts'
 
 const hex = (n: number) => ('0x' + n.toString(16).padStart(64, '0')) as Hex
 function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<void>) {
-  const state = { height: 1000, down: false, fork: false, scanFailure: false }
+  const state = { height: 1000, down: false, fork: false, scanFailure: false, time: (n: number) => n }
   const reads: string[] = []
   const calls: [number, number, string | undefined][] = []
   const feed = new BrowserFeed(
@@ -18,7 +19,7 @@ function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<voi
         await connect?.(url)
       },
       async header(n) {
-        return { time: n, hash: hex(n), parent: hex(n - 1) }
+        return { time: state.time(n), hash: hex(n), parent: hex(n - 1) }
       },
       async height() {
         if (state.down) throw Error('offline')
@@ -32,8 +33,8 @@ function scenario(storage?: HistoryStore, connect?: (url: string) => Promise<voi
           from,
           to,
           hash: hex(to),
-          start: from,
-          end: to,
+          start: state.time(from),
+          end: state.time(to),
           eth: 2500,
           swaps: [],
           pools: [],
@@ -66,6 +67,121 @@ test('browser scans never overlap and request a contiguous range behind the tip'
   assert.deepEqual(feed.swaps('0x01', first), [])
   assert.equal(feed.report(300, false, 1112).mode, 'stale')
   assert.equal(feed.report(300, true, 1200).mode, 'syncing')
+})
+
+function history(age: number) {
+  const tip = 147100000
+  const now = Math.floor(Date.now() / 1000) - 3
+  const last = tip - age * 8
+  const time = (n: number) => now - Math.floor((tip - n) / 8)
+  const page: Page = {
+    from: last - 28800,
+    to: last,
+    hash: hex(last),
+    start: time(last - 28800),
+    end: time(last),
+    eth: 2500,
+    swaps: [],
+    pools: [],
+    excluded: 0,
+    unpriced: 0,
+  }
+  return { tip, now, last, time, page }
+}
+
+test('a verified cached hour catches up two minutes in one scan without a partial report', async () => {
+  const { tip, now, last, time, page } = history(120)
+  const saved: Batch[] = []
+  const { feed, state, calls } = scenario({
+    async load() {
+      return [{ page }]
+    },
+    async save(batch) {
+      saved.push(batch)
+    },
+  })
+  state.time = time
+  state.height = tip
+  await Promise.all([feed.preload(), feed.update()])
+  assert.deepEqual(calls, [[last + 1, tip, page.hash]])
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0]!.parent, page.hash)
+  for (const seconds of [60, 300, 900, 3600]) {
+    const report = feed.report(seconds, true, now)
+    assert.equal(report.block, tip)
+    assert.equal(report.mode, 'live')
+    assert.equal(report.end - report.start + 1, seconds)
+  }
+})
+
+test('a complete hour can bridge a five-minute absence only after verifying the saved head', async (t) => {
+  const { tip, last, now, time, page } = history(300)
+  const requests = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('Unexpected archive request')
+  })
+  for (const valid of [true, false]) {
+    const { feed, state, calls } = scenario({
+      async load() {
+        return [{ page: valid ? page : { ...page, hash: hex(0) } }]
+      },
+      async save() {},
+    })
+    state.height = tip
+    state.time = time
+    await Promise.all([feed.preload(last - 10000), feed.update()])
+    const report = feed.report(3600, true, now)
+    assert.equal(report.mode, 'live')
+    if (valid) {
+      assert.deepEqual(calls, [[last + 1, tip, page.hash]])
+      assert.equal(report.end - report.start + 1, 3600)
+    } else {
+      assert.deepEqual(calls, [[tip - 2799, tip, undefined]])
+      assert.equal(report.availableSeconds, 350)
+    }
+  }
+  assert.equal(requests.mock.callCount(), 0)
+})
+
+test('an old archive starts with a full five minutes and falls back to small scans on failure', async (t) => {
+  const { tip, now, last, time, page } = history(720)
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(gzipSync(JSON.stringify([{ ...page, parent: hex(page.from - 1) }]))),
+  )
+  for (const fail of [false, true]) {
+    const { feed, state, calls } = scenario()
+    state.time = time
+    state.height = tip
+    state.scanFailure = fail
+    await feed.preload(last)
+    await feed.update()
+    assert.deepEqual(calls, [[tip - 2799, tip, undefined]])
+    if (fail) {
+      state.scanFailure = false
+      await feed.update()
+      assert.deepEqual(calls[1], [tip - 47, tip, undefined])
+    } else {
+      const report = feed.report(300, true, now)
+      assert.equal(report.mode, 'live')
+      assert.equal(report.end - report.start + 1, 300)
+      assert.equal(report.availableSeconds, 350)
+    }
+  }
+})
+
+test('a failed 1800-block resume keeps the verified tip and retries a smaller range', async () => {
+  const { feed, state, calls } = scenario()
+  await feed.update()
+  state.height += 1800
+  state.scanFailure = true
+  assert.equal(await feed.update(), 1500)
+  assert.deepEqual(calls[1], [1001, 2800, hex(1000)])
+  assert.equal(feed.report(300, true).block, 1000)
+  state.scanFailure = false
+  assert.equal(await feed.update(), 3000)
+  assert.deepEqual(calls[2], [1001, 1072, hex(1000)])
+  assert.equal(feed.report(300, true).block, 1072)
 })
 
 test('a late primary cannot displace the verified backup or duplicate the first scan', async (t) => {

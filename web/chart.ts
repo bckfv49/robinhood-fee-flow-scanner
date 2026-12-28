@@ -10,11 +10,17 @@ function setText(node: Element, value: string) {
   if (node.textContent !== value) node.textContent = value
 }
 
-export function draw(rows: Row[], report: Report, metric: number, inspect: (index: number) => void) {
+export function draw(
+  rows: Row[],
+  report: Report,
+  metric: number,
+  inspect: (index: number) => void,
+  size?: DOMRectReadOnly,
+) {
   const node = $('#chart'),
     tip = $('#tooltip')
-  const w = Math.max(200, node.clientWidth),
-    h = node.clientHeight
+  const w = Math.max(200, size ? Math.round(size.width) : node.clientWidth),
+    h = size ? Math.round(size.height) : node.clientHeight
   const { bins, totals, priced, quoted, split, total, peak, peakIndex } = aggregate(rows, metric)
   const display = (value: number, m: number, v?: number) =>
     m === 2 || (v === undefined ? priced : quoted.has(v)) ? format(value, m) : '—'

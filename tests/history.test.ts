@@ -59,6 +59,7 @@ function setup() {
     fork: false,
     wrongParent: false,
     failFirst: false,
+    limit: Infinity,
     hold: Promise.resolve(),
     offline: false,
   }
@@ -76,6 +77,7 @@ function setup() {
         },
         async scan(from, to) {
           scans.push([from, to])
+          if (to - from + 1 > state.limit) throw Error('Reduce page size')
           if (state.failFirst && url === endpoints[0]) throw Error('RPC unavailable')
           if (to < tip) await state.hold
           else if (state.fork) throw new Reorg()
@@ -204,6 +206,45 @@ test('a cold visit scans the gap once while the complete archive is in flight', 
   assert.equal(restored.report(3600, true).rows[0]!.swaps, 3600)
   assert.deepEqual(scans, [[anchor + 1, tip]])
   assert.equal(request.mock.callCount(), 1)
+})
+
+test('an explicit provider range limit retries smaller contiguous pages without a poll delay', async () => {
+  const { feed, scans, state } = setup()
+  state.limit = 2500
+  await feed.update()
+  assert.equal(await feed.extend(3600), true)
+  assert.equal(feed.report(3600, true).rows[0]!.swaps, 3600)
+  assert.deepEqual(
+    scans.slice(1).map(([from, to]) => to - from + 1),
+    [4800, 4800, 2400, 2400],
+  )
+})
+
+test('an unresponsive archive cannot stall RPC history or alter a completed window', async (t) => {
+  const { feed, scans } = setup()
+  const anchor = tip - 120
+  const archive = page(tip - 3900, anchor)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  t.mock.method(globalThis, 'fetch', async () => {
+    await gate
+    return new Response(gzipSync(JSON.stringify([archive])))
+  })
+  const preload = feed.preload(anchor)
+  await feed.update()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const loading = feed.extend(3600)
+  assert.equal(scans.length, 1)
+  t.mock.timers.tick(300)
+  assert.equal(await loading, true)
+  const report = feed.report(3600, true)
+  assert.equal(report.rows[0]!.swaps, 3600)
+  assert.equal(scans[1]![1], anchor)
+  release()
+  await preload
+  assert.deepEqual(feed.report(3600, true), report)
 })
 
 test('an already available hour is joined before the first live reports leave the worker', async (t) => {

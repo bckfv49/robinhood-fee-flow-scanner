@@ -1,3 +1,4 @@
+import { maxGap } from './providers.ts'
 import { historySeconds, type Hex, type Page } from '../src/model.ts'
 
 // Shared by tabs on this installation. Only public block data goes into this store.
@@ -11,6 +12,13 @@ export interface HistoryStore {
 }
 
 const maxAge = 180
+const hourMaxAge = 600
+
+// A complete cached hour is worth reconnecting across a longer absence.
+// It still needs a matching head and a continuous path to the live block.
+export function recentHour(first: Page, last: Page, now = Date.now() / 1000) {
+  return last.end - first.start >= 3600 && last.end >= now - hourMaxAge && last.end <= now + 5
+}
 const numeric = (v: number | null) => v === null || (Number.isFinite(v) && v >= 0)
 const address = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{40}$/.test(h)
 const hash = (h: unknown) => typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h)
@@ -103,11 +111,14 @@ export function contiguous(batches: Batch[], after: number, tip: number, now: nu
     !last ||
     last.page.to > tip ||
     last.page.to <= after ||
-    tip - last.page.to > 1800 ||
-    last.page.end < now - maxAge ||
+    tip - last.page.to > maxGap ||
+    last.page.end < now - hourMaxAge ||
     last.page.end > now + 45
   )
     return []
+  const head = last.page
+  const catchUp = tip - head.to > 1800 || head.end < now - maxAge
+  if (catchUp && (after || tip === head.to || !recentHour(batches[0]!.page, head, now))) return []
   const result: Page[] = []
   while (last) {
     const p: Page = last.page
@@ -117,6 +128,8 @@ export function contiguous(batches: Batch[], after: number, tip: number, now: nu
     if (!prev || (p.parent ?? last.parent) !== prev.page.hash || prev.page.end > p.start) break
     last = prev
   }
+  // A gap or a corrupt page may have cut the candidate hour short.
+  if (catchUp && (!result.length || !recentHour(result.at(-1)!, head, now))) return []
   return result.reverse()
 }
 
@@ -153,7 +166,7 @@ export function browserHistory(name: string): HistoryStore {
         if (after) return read()
         const latest = store
           .index('end')
-          .getKey(IDBKeyRange.lowerBound(Math.floor(Date.now() / 1000) - maxAge))
+          .getKey(IDBKeyRange.lowerBound(Math.floor(Date.now() / 1000) - hourMaxAge))
         latest.onsuccess = () => (latest.result === undefined ? resolve([]) : read())
         latest.onerror = () => reject(latest.error)
       })

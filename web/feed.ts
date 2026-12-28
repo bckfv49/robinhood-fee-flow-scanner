@@ -1,7 +1,7 @@
 import { Backfill } from './backfill.ts'
 import { Reader, Reorg } from '../src/chain.ts'
 import { defaultRule, historySeconds, type Report, type Page } from '../src/model.ts'
-import { contiguous, linked, type Batch, type HistoryStore } from './history.ts'
+import { contiguous, linked, recentHour, type Batch, type HistoryStore } from './history.ts'
 import { summary, evidence } from '../src/ranking.ts'
 
 import { confirmations, interval, endpoints, maxGap } from './providers.ts'
@@ -71,8 +71,7 @@ export class BrowserFeed {
     // with an hour already on disk doesn't need another archive download.
     const cached = await (this.initial ??= this.load())
     const last = cached.at(-1)?.page
-    if (last && last.end - cached[0]!.page.start >= 3600 && last.end >= Date.now() / 1000 - 180)
-      return []
+    if (last && recentHour(cached[0]!.page, last)) return []
     return this.history.preload()
   }
 
@@ -164,11 +163,11 @@ export class BrowserFeed {
     const primary = check(this.reader, this.provider, this.ready)
     if (this.ready || this.pages.length || this.failures) return primary
 
-    // Only the first chain and height check can race. Scan exclusively on
-    // the first verified provider, without waiting for a stalled TLS handshake.
+    // Give the archive node a short lead on cold starts with a large range.
+    // The fallback can answer the height quickly but stall on a large log query.
     let timer: ReturnType<typeof setTimeout> | undefined
     const delay = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, 250)
+      timer = setTimeout(resolve, this.anchor ? 500 : 250)
       primary.catch(() => resolve())
     })
     const other = (this.provider + 1) % endpoints.length
@@ -205,25 +204,28 @@ export class BrowserFeed {
         }
         return interval
       }
-      const resume = previous && height - previous.to <= 1800
+      const resume =
+        previous &&
+        (height - previous.to <= 1800 ||
+          (height - previous.to <= maxGap && recentHour(this.pages[0]!, previous)))
       // The embedded block is a range hint, never proof of continuity. Request
       // the whole gap on the first attempt and keep it for one provider
       // failover. If both fail, retry with a small range.
       const anchor = this.anchor && (this.history.available().at(-1)?.to ?? this.anchor)
-      const bridge =
+      const cold =
         !previous &&
-        this.failures < 2 &&
-        anchor &&
+        anchor !== undefined &&
         Number.isSafeInteger(anchor) &&
         anchor > 0 &&
-        anchor < height &&
-        height - anchor <= maxGap
-      const from = resume
-        ? previous.to + 1
-        : bridge
-          ? anchor + 1
-          : Math.max(1, height - Math.min(this.size, 96) + 1)
-      const to = bridge ? height : Math.min(height, from + this.size - 1)
+        anchor < height
+      const bridge = cold && this.failures < 2 && height - anchor <= maxGap
+      // When the snapshot is too old for one scan, start with a single
+      // history page. Its timestamps usually cover the five-minute view.
+      const recent = cold && !bridge && !this.failures ? 2800 : Math.min(this.size, 96)
+      const from = resume ? previous.to + 1 : bridge ? anchor + 1 : Math.max(1, height - recent + 1)
+      // A verified resume has a bounded range. Avoid waiting for a
+      // new polling cycle after every small batch unless the node failed.
+      const to = resume && this.failures ? Math.min(height, from + this.size - 1) : height
       const next = await reader.scan(
         from,
         to,

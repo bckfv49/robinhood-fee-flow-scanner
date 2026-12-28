@@ -1,7 +1,7 @@
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { gzipSync, gunzipSync } from 'node:zlib'
-import { Reader, Reorg } from '../src/chain.ts'
+import { Reader, Reorg, oversized } from '../src/chain.ts'
 import type { Page } from '../src/model.ts'
 import { contiguous, linked, validArchive } from '../web/history.ts'
 import { confirmations, endpoints } from '../web/providers.ts'
@@ -14,10 +14,6 @@ const file = 'dist/history.json.gz'
 function details(error: Error) {
   const reason = 'details' in error ? String(error.details) : error.message
   return reason.split('\n')[0]!.slice(0, 130)
-}
-
-function oversized(error: Error) {
-  return /Reduce page size|too many results|response size|block range|Status: 413/i.test(details(error))
 }
 
 // Scheduled builds can reuse the previous public archive. Its newest block

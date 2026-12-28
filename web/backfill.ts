@@ -1,5 +1,5 @@
 import type { Page } from '../src/model.ts'
-import { Reader } from '../src/chain.ts'
+import { Reader, oversized } from '../src/chain.ts'
 import { linked, validArchive } from './history.ts'
 import { endpoints } from './providers.ts'
 
@@ -20,6 +20,8 @@ export async function downloadHistory() {
   return pages
 }
 
+const maxRange = 4800
+
 type Source = Pick<Reader, 'connect' | 'scan' | 'header'> & Partial<Pick<Reader, 'remember'>>
 
 // The live reader keeps polling independently. Bound the number and size
@@ -27,9 +29,10 @@ type Source = Pick<Reader, 'connect' | 'scan' | 'header'> & Partial<Pick<Reader,
 export class Backfill {
   private create: (url: string) => Source
   private readers = new Map<string, Source>()
-  private size = 2800
+  private size = maxRange
   private saved: Page[] = []
   private pending?: Promise<Page[]>
+  private waited = false
 
   constructor(create?: (url: string) => Source) {
     this.create = create ?? ((url) => new Reader(url, true, 7000))
@@ -76,14 +79,28 @@ export class Backfill {
     return page
   }
 
-  async previous(pages: Page[], seconds: number, provider: number) {
+  async previous(pages: Page[], seconds: number, provider: number): Promise<Page[]> {
     const first = pages[0]!
     const latest = pages.at(-1)!
     const missing = seconds - (latest.end - first.start)
     if (missing <= 0 || first.from <= 1) return []
 
-    // Do not request ranges that are already in flight from Pages.
-    await this.pending?.catch(() => {})
+    // Give a nearly complete download a chance to fill the gap, but a stalled
+    // CDN must not keep an otherwise usable RPC idle for the full timeout.
+    if (!this.waited && this.pending && !this.saved.length) {
+      this.waited = true
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          this.pending.catch(() => {}),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 300)
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
     const archive = this.saved
     const anchor = archive.findLast((p) => p.to < first.from && p.end > latest.end - 3600)
     const gap = first.from - 1 - (anchor?.to ?? 0)
@@ -108,7 +125,7 @@ export class Backfill {
         try {
           return await this.range(endpoints[primary]!, i, pages, from, to)
         } catch (error) {
-          if (!recent) throw error
+          if (!recent || oversized(error)) throw error
           return this.range(endpoints[primary ? 0 : 1], i, pages, from, to)
         }
       }),
@@ -123,9 +140,14 @@ export class Backfill {
     }
     if (older.length < ranges.length) {
       this.readers.clear()
+      const failed = results[0]
+      const retrySmaller = this.size > 600 && failed?.status === 'rejected' && oversized(failed.reason)
       this.size = Math.max(320, Math.floor(this.size / 2))
+      // Only a range limit benefits from immediate retries. Keep normal
+      // backoff for outages and rate limits.
+      if (retrySmaller) return this.previous(pages, seconds, provider)
     } else {
-      this.size = Math.min(2800, this.size * 2)
+      this.size = Math.min(maxRange, this.size * 2)
     }
     if (anchor && end === anchor.to && older.length === ranges.length) {
       if (linked(anchor, older[0] ?? first))

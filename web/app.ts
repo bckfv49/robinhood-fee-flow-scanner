@@ -126,8 +126,10 @@ dialog.onclick = (e) => {
     dialog.close()
 }
 function choose(group: string, active: number) {
-  for (const node of document.querySelectorAll<HTMLButtonElement>('[data-' + group + ']'))
-    node.setAttribute('aria-pressed', String(Number(node.dataset[group]) === active))
+  for (const node of document.querySelectorAll<HTMLButtonElement>('[data-' + group + ']')) {
+    const pressed = String(Number(node.dataset[group]) === active)
+    if (node.getAttribute('aria-pressed') !== pressed) node.setAttribute('aria-pressed', pressed)
+  }
 }
 function reset(reason: 'selection' | 'sort' = 'selection') {
   view.page = 0
@@ -341,7 +343,8 @@ function render(reason: 'data' | 'selection' | 'sort' | 'layout' = 'selection') 
   saveView(data)
   controls(data)
   const changed = previous.length !== visible.length || previous.some((row, i) => row !== visible[i])
-  if (reason === 'data' || (reason === 'selection' && changed)) draw(visible, data, metric, interval)
+  if (reason === 'data' || (reason === 'selection' && changed))
+    draw(visible, data, metric, interval, chartSize)
   const map = $('#map')
   map.hidden = !layout || !visible.length
   $('table').hidden = !!layout || !visible.length
@@ -545,7 +548,7 @@ document.addEventListener('click', (e) => {
     if (data) {
       saveView(data)
       screens(view, data, metric)
-      draw(visible, data, metric, interval)
+      draw(visible, data, metric, interval, chartSize)
     }
   }
   if (d.layout && Number(d.layout) !== layout) {
@@ -738,17 +741,21 @@ async function refresh(windowChanged = false) {
       comparison(([1, 2, 3, 4] as const).find((v) => v === Number(params.get('axis'))) ?? 4)
   }
 }
-// The first ResizeObserver notification often follows an already sized chart.
+// Reuse the measured chart bounds so typing and window changes do not
+// force an intermediate layout between the controls and the table.
+let chartSize: DOMRectReadOnly | undefined
 new ResizeObserver(([entry]) => {
-  if (!data || !entry) return
+  if (!entry) return
+  chartSize = entry.contentRect
+  if (!data) return
   const svg = $('#chart > svg')
-  const { width, height } = entry.contentRect
+  const { width, height } = chartSize
   if (
     svg &&
     (Math.round(width) !== Number(svg.getAttribute('width')) ||
       Math.round(height) !== Number(svg.getAttribute('height')))
   ) {
-    draw(visible, data, metric, interval)
+    draw(visible, data, metric, interval, chartSize)
   }
   if (!$('#map').hidden) feeMap($('#map'), visible)
 }).observe($('#chart'))

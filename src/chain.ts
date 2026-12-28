@@ -105,7 +105,7 @@ export class Reader {
     this.client = createClient({
       chain: robinhood,
       cacheTime: 0,
-      batch: { multicall: { batchSize: 4096, wait: 4 } },
+      batch: { multicall: { batchSize: 4096, wait: compact ? 0 : 4 } },
       transport: http(url, {
         timeout,
         fetchFn: url === 'https://robinhood.rpc.pinax.network' ? fetchBatch : undefined,
@@ -113,7 +113,7 @@ export class Reader {
         // keep a cold tab waiting on the same stalled connection twice.
         retryCount: compact ? 0 : 4,
         retryDelay: 1200,
-        batch: { batchSize: 40, wait: 8 },
+        batch: { batchSize: 40, wait: compact ? 28 : 8 },
         ...(compact
           ? ({ fetchOptions: { credentials: 'omit', referrerPolicy: 'no-referrer' } } as const)
           : {}),
@@ -241,7 +241,9 @@ export class Reader {
       this.known.set(id, pool)
       return pool
     }
-    const pools = await groups(ids, this.compact ? 160 : 32, load)
+    // Schedule a typical browser range together. The client's byte-limited
+    // multicalls still split large payloads, without serializing every 160 pools.
+    const pools = await groups(ids, this.compact ? 640 : 32, load)
     return pools.filter((p): p is Pool => !!p)
   }
 
@@ -448,6 +450,15 @@ function contractFailure(error: unknown): undefined {
     cause = cause.cause
   }
   throw error
+}
+
+// Providers reject an oversized range explicitly or truncate at the log cap.
+export function oversized(error: unknown) {
+  if (!(error instanceof Error)) return false
+  const reason = 'details' in error ? String(error.details) : error.message
+  return /Reduce page size|too many results|response size|block range|Status: 413/i.test(
+    reason.slice(0, 200),
+  )
 }
 
 export class Reorg extends Error {}

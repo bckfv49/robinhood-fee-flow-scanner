@@ -29,17 +29,17 @@ GitHub Actions schedules a refresh every five minutes. Jobs can start late. A sc
 
 **1m, 5m, 15m and 1h** share one cutoff block. A build with a verified hour embeds all four reports in the HTML, so the first visit can show full charts even if both RPCs and the separate archive are slow.
 
-The browser downloads raw swaps and checks the latest blocks in parallel. For gaps of up to 5,600 blocks it requests the missing range in one scan. It verifies the parent hash and timestamps before joining the two ranges. When no recent archive is available, a short dated snapshot covers the opening screen while the browser reads blocks directly. Public rate limits can slow this step.
+The browser downloads raw swaps and checks the latest blocks in parallel. For gaps of up to 5,600 blocks it requests the missing range in one scan. It verifies the parent hash and timestamps before joining the two ranges. When the published hour is too old for one scan, the browser starts with 2,800 recent blocks and fills longer windows on demand. A slow archive download can delay that step by at most 300 ms. Public rate limits can slow this step.
 
 Keep the tab open to follow new blocks. The scanner starts 32 blocks behind the chain tip and checks for swaps about every 12 seconds. The UTC clock and block number identify the latest completed batch. While the window fills, the indicator beside **Live** shows the time covered. For example, **12s / 5m** means the figures cover 12 seconds of the requested five minutes.
 
 The scanner reads blocks and calculates fees in a Web Worker so you can keep using the table during updates. If the browser blocks workers, the same scanner runs in the tab.
 
-On startup, the scanner checks the chain ID and latest block on [Pinax](https://pinax.network/chain/robinhood). If that check fails or takes over 250 ms, it also checks the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/). Only the first verified provider scans the initial blocks. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically.
+On startup, the scanner checks the chain ID and latest block on [Pinax](https://pinax.network/chain/robinhood). If that check fails or takes longer than 500 ms with an opening archive (250 ms without one), it also checks the [Robinhood public RPC](https://docs.robinhood.com/chain/connecting/). Only the first verified provider scans the initial blocks. Both endpoints can rate-limit requests. During an interruption, the scanner marks the last report and retries automatically.
 
 Choose **Pause** to hold the displayed block while the tab keeps scanning, then **Resume** to catch up. Changing the time window also resumes updates.
 
-The browser stores about two hours of public blocks and swaps in IndexedDB as the scan progresses. On a reload or in a second tab it checks the latest saved block against the network and reuses the contiguous history. If storage is unavailable or the gap is too large, the scanner starts with recent blocks. Background tabs pause network requests. Reloading the scanner also restores the current search and filters for that tab. A shared link takes precedence. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
+The browser stores about two hours of public blocks and swaps in IndexedDB as the scan progresses. On a reload or in a second tab it checks the latest saved block against the network and reuses the contiguous history. A full saved hour can bridge up to ten minutes away, within the 5,600-block limit. If storage is unavailable or the gap is too large, the scanner starts with recent blocks. Background tabs pause network requests. Reloading the scanner also restores the current search and filters for that tab. A shared link takes precedence. The [recording](https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html) is separate and always labeled **Snapshot**.
 
 ## Run locally
 

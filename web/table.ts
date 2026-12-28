@@ -19,7 +19,7 @@ import { columns, keys, type View, delta } from './selection.ts'
 const perPage = 15
 // Keep only a few pages of reusable DOM. A new immutable Row invalidates its metrics.
 const cache = new Map<string, { row: Row; node: HTMLTableRowElement }>()
-const cacheSize = 3 * perPage
+const cacheSize = keys.length * perPage
 let previousOrder = ''
 function heading({ order, desc }: View) {
   const key = order + (desc ? 'desc' : 'asc')
