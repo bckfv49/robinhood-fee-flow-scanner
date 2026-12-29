@@ -40,10 +40,18 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
-      - run: node tests/storage.ts
+      - run: npm run test:storage
         env:
           TEST_DATABASE_URL: postgres://postgres:local_test@127.0.0.1:5432/flow_test
           TEST_REDIS_URL: redis://127.0.0.1:6379
+      - name: Check the replay image and scanner health
+        env:
+          FLOW_PASSWORD: local_test
+        run: |
+          trap 'docker compose down' EXIT
+          echo 'services: {scanner: {command: ["node", "src/server.ts", "--replay"]}}' |
+            docker compose -f compose.yaml -f - up --build --no-deps --wait --wait-timeout 90 scanner
+          curl -fsS http://127.0.0.1:4663/health | grep -q '"mode":"replay"'
       - name: Prepare browser for Playwright
         run: |
           if node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch({ channel: 'chrome' }); await browser.close()"; then
@@ -117,10 +125,16 @@ jobs:
           else
             echo "No verified update. Keeping the last published page."
           fi
+      - name: Prepare browser for Playwright
+        if: steps.opening.outputs.ready == 'true'
+        run: |
+          if node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch({ channel: 'chrome' }); await browser.close()"; then
+            echo "CHROME_CHANNEL=chrome" >> "$GITHUB_ENV"
+          else
+            npx playwright install --with-deps --only-shell chromium
+          fi
       - name: Render and test the new opening screen
         if: steps.opening.outputs.ready == 'true'
-        env:
-          CHROME_CHANNEL: chrome
         run: |
           npm run pages -- --fresh
           npm run test:pages

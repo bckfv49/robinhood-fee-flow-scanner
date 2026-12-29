@@ -43,10 +43,40 @@ try {
     const rows =
       await sql`SELECT 1 FROM flow_swaps WHERE block_no >= ${first.from} AND block_no < ${from} LIMIT 1`
     assert.equal(rows.length, 0)
+
+    const policies = () => sql`SELECT job_id, extract(epoch FROM (config->>'drop_after')::interval)
+      / 86400 AS days FROM timescaledb_information.jobs WHERE hypertable_schema = current_schema()
+      AND hypertable_name = 'flow_swaps' AND proc_name = 'policy_retention'`
+    assert.equal((await policies()).length, 0, 'Use a disposable database without retention policies')
+    const expired = { ...first, start: 1, end: 1, swaps: [] }
+    const oldPages = () => sql`SELECT 1 FROM flow_pages WHERE first_block = ${expired.from}`
+    await store.save(expired)
+    await store.save(pages[1]!)
+    assert.equal((await oldPages()).length, 1)
+    const retained = await storage(db, undefined, 7)
+    try {
+      await retained.save(pages[1]!)
+      assert.equal((await oldPages()).length, 0)
+      assert.deepEqual(await retained.restore(), [pages[1]])
+      const [original] = await policies()
+      assert.equal(Number(original?.days), 7)
+      for (const days of [7, undefined]) {
+        await (await storage(db, undefined, days)).close()
+        assert.equal((await policies())[0]?.job_id, original!.job_id)
+      }
+      await (await storage(db, undefined, 30)).close()
+      assert.deepEqual(
+        (await policies()).map((p) => Number(p.days)),
+        [30],
+      )
+    } finally {
+      await retained.close()
+      await sql`SELECT remove_retention_policy('flow_swaps', if_exists => true)`
+    }
   } finally {
     await sql.end()
   }
-  console.log('TimescaleDB replay, rollback, restore and Redis deduplication passed')
+  console.log('TimescaleDB replay, rollback, restore, retention and Redis deduplication passed')
 } finally {
   await store.close()
 }

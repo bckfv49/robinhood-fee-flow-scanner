@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { encodeAbiParameters, parseAbiParameters, toHex } from 'viem'
 import { endpoints, confirmations } from '../web/feed.ts'
+import { pagesURL, repositoryURL } from '../src/links.ts'
 import { unpackPeriods } from '../web/periods.ts'
 import { replay, summary } from '../src/ranking.ts'
 import { aggregate } from '../web/market.ts'
@@ -121,10 +122,20 @@ try {
   const periodsPattern = /<script type="application\/json" id="periods">([^<]+)<\/script>/
   const inline = raw.match(periodsPattern)?.[1]
   assert.equal(!!inline, raw.includes(' data-history'))
+  const files = await readdir('dist/pages')
+  assert.equal(files.includes('history.json.gz'), !!inline)
+  for (const pattern of [/^app-.*\.js$/, /^app-.*\.css$/, /^scanner-.*\.js$/])
+    assert.equal(files.filter((name) => pattern.test(name)).length, 1)
+  for (const file of ['index.html', 'snapshot.html', 'report.html']) {
+    const html = file === 'index.html' ? raw : await readFile('dist/pages/' + file, 'utf8')
+    assert.ok(html.includes(pagesURL) && html.includes(repositoryURL), file)
+    assert.doesNotMatch(html, /{{(pages|repository)URL}}/)
+  }
   const archiveBytes = inline ? await readFile('dist/pages/history.json.gz') : undefined
-  const saved: Page[] = archiveBytes
-    ? JSON.parse(gunzipSync(archiveBytes).toString())
-    : JSON.parse(raw.match(/<script type="application\/json" id="opening">([^<]+)<\/script>/)![1]!)
+  const opening: Page[] = JSON.parse(
+    raw.match(/<script type="application\/json" id="opening">([^<]+)<\/script>/)![1]!,
+  )
+  const saved: Page[] = archiveBytes ? JSON.parse(gunzipSync(archiveBytes).toString()) : opening
   const report = {
     ...summary(saved, 300, true),
     mode: 'replay' as const,
@@ -154,6 +165,23 @@ try {
     assert.ok(await staticPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
   await staticPage.close()
+  // Offline links can use the embedded swaps without waiting for a live block.
+  const offline = await context.newPage()
+  offline.setDefaultTimeout(4000)
+  offline.on('pageerror', (error) => failures.push(error.message))
+  await offline.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: false }))
+  const recorded = summary(opening, 300, true).rows[0]!
+  await offline.goto(url + '#pool=' + recorded.id)
+  await offline.waitForSelector('.trade a')
+  assert.ok(
+    (await offline.innerText('#trade-count')).startsWith(
+      integer(recorded.swaps) + ' of ' + integer(recorded.swaps) + ' swaps',
+    ),
+  )
+  await offline.locator('#close').click()
+  await offline.goto(url + '#compare=' + recorded.id)
+  await offline.waitForSelector('[data-compare-pool="' + recorded.id + '"]')
+  await offline.close()
   if (inline) {
     // All four reports must survive the very first visit without a response
     // from either RPC or even the separate file containing the raw swaps.
@@ -289,7 +317,7 @@ try {
       document.body.dataset.scans = String(++updates)
     })
   })
-  await cold.goto(url + 'index.html')
+  await cold.goto(url + 'index.html#compare=' + active[0]!.id)
   await cold.waitForSelector('#connection')
   assert.equal(await cold.innerText('#amount'), fees)
   assert.ok(await cold.locator('#pause').isHidden())
@@ -308,6 +336,8 @@ try {
   assert.equal(await cold.innerText('#amount'), fees)
   await cold.locator('#close').click()
   await cold.waitForSelector('#status .live', { timeout: 3000 })
+  // The visitor opened a different dialog while connecting. Never reopen Compare.
+  assert.ok(await cold.locator('dialog').isHidden())
   await cold.locator('[data-window="60"]').click()
   await cold.waitForSelector('[data-window="60"][aria-pressed=true]')
   await cold.waitForSelector('#status .live', { timeout: 10000 })

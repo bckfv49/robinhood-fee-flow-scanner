@@ -80,16 +80,40 @@ function decode<T extends typeof v3 | typeof v4 | typeof init | typeof created>(
   })
 }
 
+function isPinax(url?: string) {
+  try {
+    return !!url && new URL(url).origin === 'https://robinhood.rpc.pinax.network'
+  } catch {
+    return false
+  }
+}
+
+function rpcJson(text: string, message: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (cause) {
+    throw Error(message, { cause })
+  }
+}
+
 // Pinax can return a bare object for a one-item batch. Send a single
 // request in that case and restore the array expected by the batch reader.
 export const fetchBatch: typeof fetch = async (input, init) => {
-  const calls = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+  if (typeof init?.body !== 'string') return fetch(input, init)
+  const calls = rpcJson(init.body, 'Invalid RPC request')
   if (!Array.isArray(calls) || calls.length !== 1) return fetch(input, init)
-  const [call] = calls
+  const call: unknown = calls[0]
+  if (typeof call !== 'object' || call === null || !('id' in call)) throw Error('Invalid RPC request')
   const response = await fetch(input, { ...init, body: JSON.stringify(call) })
   if (!response.ok) return response
-  const reply = await response.json()
-  if (String(reply?.id) !== String(call.id) || !('result' in reply || 'error' in reply))
+  const reply = rpcJson(await response.text(), 'Unexpected RPC response')
+  if (
+    typeof reply !== 'object' ||
+    reply === null ||
+    !('id' in reply) ||
+    String(reply.id) !== String(call.id) ||
+    !('result' in reply || 'error' in reply)
+  )
     throw Error('Unexpected RPC response')
   return Response.json([reply])
 }
@@ -108,7 +132,7 @@ export class Reader {
       batch: { multicall: { batchSize: 4096, wait: compact ? 0 : 4 } },
       transport: http(url, {
         timeout,
-        fetchFn: url === 'https://robinhood.rpc.pinax.network' ? fetchBatch : undefined,
+        fetchFn: isPinax(url) ? fetchBatch : undefined,
         // BrowserFeed retries on a different node. Retrying here as well can
         // keep a cold tab waiting on the same stalled connection twice.
         retryCount: compact ? 0 : 4,
@@ -203,13 +227,16 @@ export class Reader {
         hook = lower(key[4])
       } else {
         const base = { address: id, abi, blockNumber }
-        const [a, b, tier] =
-          (await Promise.all([
-            chain.readContract({ ...base, functionName: 'token0' }),
-            chain.readContract({ ...base, functionName: 'token1' }),
-            chain.readContract({ ...base, functionName: 'fee' }),
-          ]).catch(contractFailure)) ?? []
-        if (!a || !b || tier === undefined) return
+        // A revert on one method must not hide a transport error on another.
+        const [a, b, tier] = await Promise.all([
+          chain.readContract({ ...base, functionName: 'token0' }).catch(contractFailure),
+          chain.readContract({ ...base, functionName: 'token1' }).catch(contractFailure),
+          chain.readContract({ ...base, functionName: 'fee' }).catch(contractFailure),
+        ])
+        if (!a || !b || tier === undefined) {
+          this.forks.add(id)
+          return
+        }
         const official = await chain.readContract({
           address: factory,
           abi,
@@ -319,6 +346,9 @@ export class Reader {
         throw Error('Incomplete or out-of-range log')
       if (hashes.has(n) && hashes.get(n) !== log.blockHash) throw new Reorg()
       hashes.set(n, log.blockHash)
+      if (log.topics[0]) log.topics[0] = lower(log.topics[0])
+      if (log.topics[1]) log.topics[1] = lower(log.topics[1])
+      log.transactionHash = lower(log.transactionHash)
       const address = lower(log.address),
         sig = log.topics[0]
       if (sig === signatures[2] && address === manager) {
@@ -442,14 +472,22 @@ export class Reader {
 // A nonstandard token or unrelated v3 lookalike is optional. Transport failures are not.
 function contractFailure(error: unknown): undefined {
   let cause = error
+  let contract = false
   while (cause instanceof Error) {
+    // viem also wraps generic JSON-RPC internal errors (-32603) as reverts.
+    // Never cache an upstream outage as a permanent contract property.
+    if (
+      cause.name === 'InternalRpcError' &&
+      !('details' in cause && /execution reverted/i.test(String(cause.details)))
+    )
+      throw error
     if (
       /^(ContractFunction(Reverted|ZeroData)Error|AbiDecoding.*Error|RawContractError)$/.test(cause.name)
     )
-      return
+      contract = true
     cause = cause.cause
   }
-  throw error
+  if (!contract) throw error
 }
 
 // Providers reject an oversized range explicitly or truncate at the log cap.

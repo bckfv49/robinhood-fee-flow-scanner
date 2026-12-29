@@ -115,7 +115,9 @@ docker compose logs -f scanner
 
 Compose binds the UI to localhost. TimescaleDB stores batches and swaps in a named volume. Redis retains alert cooldowns across restarts. Stop the stack with `docker compose down`. For an existing installation set `DATABASE_URL` and `REDIS_URL` instead and run `npm start`.
 
-Use one writer per database. The live view retains just over two hours in memory so it can compare adjacent one-hour windows. Persisted swap history grows until you apply a retention policy. The HTTP API is read-only and has no built-in authentication. Keep it private or place it behind an authenticated reverse proxy.
+Use one writer per database. The live view retains just over two hours in memory so it can compare adjacent one-hour windows. The HTTP API is read-only and has no built-in authentication. Keep it private or place it behind an authenticated reverse proxy.
+
+By default, the scanner keeps all stored history. To limit it, set `RETENTION_DAYS` to a positive whole number and restart the scanner. For example, `RETENTION_DAYS=30` configures a [TimescaleDB retention policy](https://docs.timescale.com/api/latest/data-retention/add_retention_policy/) to drop entire `flow_swaps` chunks older than 30 days. The scanner removes expired `flow_pages` metadata on the first save and then hourly while indexing. Changing the value updates the policy. Leaving it blank stops metadata cleanup and leaves existing database policies in place. To stop a previously configured policy, clear the setting, restart and run `SELECT remove_retention_policy('flow_swaps')` in that database.
 
 The [public Robinhood endpoint](https://docs.robinhood.com/chain/connecting/) is rate limited. Set `RPC_URL` to a dedicated mainnet RPC for continuous use. Historical calls require access to the state at each batch end. Only raise `START_BLOCKS` beyond the default 420 if the provider serves that history.
 
@@ -136,7 +138,7 @@ npm run test:pages
 npm run test:ui
 ```
 
-If Chrome is installed, set `CHROME_CHANNEL=chrome` for the Pages build and both browser suites to skip the Chromium download. The push workflow tries Chrome first and installs the Playwright headless shell if needed.
+If Chrome is installed, set `CHROME_CHANNEL=chrome` for the Pages build and both browser suites to skip the Chromium download. Both push and scheduled builds try Chrome first and install the Playwright headless shell if needed.
 
 The Pages test checks the first screen with scripts and external assets blocked. It then serves the production bundle at a repository subpath, opens a transaction while both providers stall, and checks the switch to live data. It covers automatic refresh, pause, verified history restoration, reconnection, worker fallback and the standalone examples. A separate local HTTP test reopens the scanner offline, checks a failed update and verifies a complete upgrade. The browser suite checks table updates, exported HTML, transaction filters, keyboard controls, responsive layouts and accessibility.
 

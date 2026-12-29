@@ -62,11 +62,8 @@ export function rank(
       row.last = s.time
       row.lastFee = s.fee
       const i = bucketCount - 1 - Math.floor((end - s.time) / bucketSeconds)
-      let bucket = row.series.at(-1)
-      if (!bucket || bucket[0] !== i) {
-        bucket = [i, 0, 0, 0, 0]
-        row.series.push(bucket)
-      }
+      // Block order can revisit an earlier timestamp. Compact the indexed slots once below.
+      const bucket = (row.series[i] ??= [i, 0, 0, 0, 0])
       bucket[1] += s.lp ?? 0
       bucket[2] += s.volume ?? 0
       bucket[3]++
@@ -74,6 +71,12 @@ export function rank(
     }
   }
   for (const row of rows.values()) {
+    row.series = row.series.filter(Boolean)
+    if (row.lp === null)
+      for (const bucket of row.series) {
+        bucket[1] = 0
+        bucket[2] = 0
+      }
     if (row.bps > 0) row.concentration = 100 * (row.largestBps / row.bps)
   }
   return [...rows.values()].sort(

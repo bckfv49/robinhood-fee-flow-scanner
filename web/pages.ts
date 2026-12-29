@@ -1,6 +1,7 @@
 import { defaultRule, type Page, type Report } from '../src/model.ts'
 import { evidence, summary } from '../src/ranking.ts'
 import { scan, scope } from './bridge.ts'
+import { lockedUpdate } from './lock.ts'
 import { unpackPeriods } from './periods.ts'
 import { interval, maxGap } from './providers.ts'
 
@@ -70,15 +71,7 @@ async function read() {
       blocked = false
       return delay
     }
-    let delay: number
-    try {
-      delay = navigator.locks
-        ? await navigator.locks.request(scope, { signal: AbortSignal.timeout(8000) }, update)
-        : await update()
-    } catch {
-      // A blocked Web Locks API must not block reading public data.
-      delay = await update()
-    }
+    const delay = await lockedUpdate(scope, update)
     reconnecting = !navigator.onLine
     notify()
     if (!document.hidden && navigator.onLine) timer = window.setTimeout(read, delay)

@@ -1,3 +1,5 @@
+import { pagesURL } from '../src/links.ts'
+import { savedRange } from './ranges.ts'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { gzipSync, gunzipSync } from 'node:zlib'
@@ -21,13 +23,10 @@ function details(error: Error) {
 async function previous() {
   if (!process.argv.includes('--reuse')) return []
   try {
-    const response = await fetch(
-      'https://bckfv49.github.io/robinhood-fee-flow-scanner/history.json.gz',
-      {
-        signal: AbortSignal.timeout(6000),
-        redirect: 'error',
-      },
-    )
+    const response = await fetch(pagesURL + 'history.json.gz', {
+      signal: AbortSignal.timeout(6000),
+      redirect: 'error',
+    })
     if (!response.ok) return []
     const pages: Page[] = JSON.parse(
       gunzipSync(await response.arrayBuffer(), { maxOutputLength: 64 * 1024 * 1024 }).toString(),
@@ -87,9 +86,9 @@ async function capture() {
     )
       throw Error('Broken history boundary')
     pages.unshift(page)
-    if (anchor && linked(anchor, page)) {
-      pages.unshift(...saved.filter((p) => p.end >= pages.at(-1)!.end - 3600))
-    }
+    const cutoff = pages.at(-1)!.end - seconds + 1
+    if (page.start > cutoff && anchor && linked(anchor, page))
+      pages.unshift(...savedRange(saved, cutoff))
     const span = pages.at(-1)!.end - pages[0]!.start + 1
     console.log(
       'Blocks',

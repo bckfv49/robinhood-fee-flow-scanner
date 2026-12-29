@@ -385,13 +385,25 @@ try {
       bucketSeconds: 1,
       rows: [{ ...row, series: [[59, row.lp, row.volume, row.swaps, row.bps]] }],
     }
-    await short.route('**/api/pools?*', (route) => route.fulfill({ json: first }))
+    await short.clock.install()
+    await short.clock.pauseAt(new Date(Date.now() + 60_000))
+    let current = first
+    await short.route('**/api/pools?*', (route) => route.fulfill({ json: current }))
     await short.goto(base)
     await short.waitForSelector('#chart svg')
     const labels = (await short.locator('#chart text').allTextContents()).filter((s) => s.includes(':'))
     assert.equal(labels[0], clock(first.start))
     assert.equal(labels.at(-1), clock(first.end))
     assert.deepEqual(labels, [...new Set(labels)])
+    // Self-hosted live reports have no webRpc. Closing a dialog should catch
+    // up immediately even if the periodic refresh was skipped while it was open.
+    const block = short.locator('#status .block')
+    await short.locator('#guide').click()
+    current = { ...first, block: first.block + 1 }
+    await short.clock.fastForward(8000)
+    assert.equal(await block.textContent(), 'Block ' + integer(first.block))
+    await short.locator('#close').click()
+    await short.getByText('Block ' + integer(current.block), { exact: true }).waitFor({ timeout: 3000 })
     await short.close()
     const standalone = process.env.STANDALONE
     if (standalone) {

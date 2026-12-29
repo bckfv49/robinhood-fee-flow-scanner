@@ -17,6 +17,8 @@ export function crossings(rows: Row[], rule: Rule, previous: Set<Hex>, firstBloc
   }
 }
 
+const pendingLifetime = 300
+
 export class Alerts {
   above = new Set<Hex>()
   recent = new Map<Hex, number>()
@@ -29,7 +31,7 @@ export class Alerts {
     this.above = current
     for (const [id, t] of this.recent) if (time - t >= 1800) this.recent.delete(id)
     for (const [id, p] of this.pending)
-      if (!current.has(id) || time - p.time > 300) this.pending.delete(id)
+      if (!current.has(id) || time - p.time > pendingLifetime) this.pending.delete(id)
     // Baseline the first catch-up page. Never broadcast a backlog on startup.
     if (this.ready)
       for (const row of entered) {
@@ -41,6 +43,74 @@ export class Alerts {
     this.ready = true
     this.history.length = Math.min(50, this.history.length)
   }
+}
+
+export function alertDelivery(
+  pending: () => Alerts['pending'],
+  db: { claim(id: Hex): Promise<boolean>; release(id: Hex): Promise<void> },
+  send: (row: Row) => Promise<void>,
+  signal: AbortSignal,
+) {
+  let active: Promise<void> | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  signal.addEventListener('abort', () => clearTimeout(retry), { once: true })
+
+  async function release(id: Hex) {
+    try {
+      await db.release(id)
+    } catch {
+      console.error('Could not release alert claim')
+    }
+  }
+
+  async function flushAlerts() {
+    const queue = pending()
+    for (const [id, p] of [...queue].slice(0, 3)) {
+      // A reorg can replace the queue. A stalled chain must not extend the retry window.
+      function eligible() {
+        if (signal.aborted || pending().get(id) !== p) return false
+        if (Math.floor(Date.now() / 1000) - p.time <= pendingLifetime) return true
+        queue.delete(id)
+        return false
+      }
+      if (!eligible()) continue
+      let claimed = false
+      try {
+        claimed = await db.claim(id)
+        if (claimed) {
+          if (!eligible()) {
+            await release(id)
+            continue
+          }
+          await send(p.row)
+        }
+        if (queue.get(id) === p) queue.delete(id)
+      } catch {
+        // Move failed sends behind new crossings.
+        if (queue.get(id) === p) {
+          queue.delete(id)
+          queue.set(id, p)
+        }
+        if (claimed) {
+          await release(id)
+          console.error('Telegram delivery failed. Retrying while the pool qualifies.')
+        } else console.error('Delivery queue unavailable')
+      }
+    }
+  }
+
+  function schedule() {
+    if (signal.aborted || active || retry || !pending().size) return
+    active = flushAlerts().finally(() => {
+      active = undefined
+      if (!signal.aborted && pending().size)
+        retry = setTimeout(() => {
+          retry = undefined
+          schedule()
+        }, 1500)
+    })
+  }
+  return { schedule, inFlight: () => active }
 }
 
 export const message = (row: Row, rule: Rule) =>

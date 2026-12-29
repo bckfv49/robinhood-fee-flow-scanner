@@ -1,3 +1,4 @@
+import { siteLinks } from '../src/links.ts'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
@@ -31,7 +32,7 @@ const licenses = await Promise.all(
     readFile('node_modules/' + lib + '/LICENSE', 'utf8'),
   ),
 )
-const html = (await readFile('web/index.html', 'utf8'))
+const html = siteLinks(await readFile('web/index.html', 'utf8'))
   .replaceAll('/mark.svg', logo)
   .replace('class="brand" href="/"', 'class="brand" href="#"')
   .replace(/<link rel="preload"[^>]+>/, '')

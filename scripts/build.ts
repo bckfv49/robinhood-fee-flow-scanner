@@ -1,3 +1,4 @@
+import { siteLinks } from '../src/links.ts'
 import { build } from 'esbuild'
 import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
@@ -13,7 +14,7 @@ await Promise.all([
   }),
   writeFile(
     'dist/index.html',
-    (await readFile('web/index.html', 'utf8')).replace(
+    siteLinks(await readFile('web/index.html', 'utf8')).replace(
       'src="/mark.svg"',
       'src="data:image/svg+xml;base64,' + (await readFile('web/mark.svg')).toString('base64') + '"',
     ),

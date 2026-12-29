@@ -7,6 +7,7 @@ services:
       HOST: 0.0.0.0
       DATABASE_URL: postgres://flow:${FLOW_PASSWORD:?Set FLOW_PASSWORD in .env}@db:5432/flow
       REDIS_URL: redis://cache:6379
+      RETENTION_DAYS: ${RETENTION_DAYS:-}
       RPC_URL: ${RPC_URL:-https://rpc.mainnet.chain.robinhood.com}
       START_BLOCKS: ${START_BLOCKS:-420}
       CONFIRMATIONS: ${CONFIRMATIONS:-32}
@@ -18,6 +19,13 @@ services:
       ALERT_BPS: ${ALERT_BPS:-5}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4663/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     depends_on:
       db:
         condition: service_healthy

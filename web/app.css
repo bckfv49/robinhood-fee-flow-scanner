@@ -1047,6 +1047,15 @@ summary:focus-visible {
   gap: 4px;
   border-radius: 6px;
 }
+/* Padding and borders would force a 20 × 4 minimum on smaller tiles. */
+.tile.small {
+  padding: 0;
+  border: 0;
+}
+button.tile.small:focus-visible {
+  z-index: 1;
+  outline-offset: 0;
+}
 .tile > * {
   white-space: nowrap;
   overflow: hidden;

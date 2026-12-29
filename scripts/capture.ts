@@ -1,3 +1,4 @@
+import { firstBlock } from './ranges.ts'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
 import { Reader } from '../src/chain.ts'
@@ -7,10 +8,9 @@ const reader = new Reader(process.env.RPC_URL)
 await reader.connect()
 const height = Number(process.argv[2] ?? (await reader.height()) - 40)
 const count = Number(process.argv[3] ?? 10000)
-if (!Number.isSafeInteger(height) || !Number.isSafeInteger(count) || count <= 0 || height < count - 1)
-  throw Error('Expected end block and positive block count')
+const start = firstBlock(height, count)
 const pages: Page[] = []
-for (let from = height - count + 1; from <= height; from += 1000) {
+for (let from = start; from <= height; from += 1000) {
   const page = await reader.scan(from, Math.min(height, from + 999), pages.at(-1)?.hash)
   console.log(
     from,

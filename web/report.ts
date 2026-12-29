@@ -1,3 +1,4 @@
+import { pagesURL, repositoryURL } from '../src/links.ts'
 import { bucketCount, explorer, name, short, type Report, type Row } from '../src/model.ts'
 import {
   $,
@@ -130,9 +131,7 @@ export function reportHTML(
   const link = (href: string, label: string) =>
     '<a target="_blank" rel="noopener noreferrer" href="' + escape(href) + '">' + escape(label) + '</a>'
   const amount = (n: number) => (priced ? money(n) : '—')
-  const scanner =
-    'https://bckfv49.github.io/robinhood-fee-flow-scanner/' +
-    (d.mode === 'replay' && !d.opening ? 'snapshot.html' : '')
+  const scanner = pagesURL + (d.mode === 'replay' && !d.opening ? 'snapshot.html' : '')
   const cells = rows
     .map(
       (r) => `<tr>
@@ -184,7 +183,7 @@ ${reportChart(d, values, metric)}
 <footer>
 <p>${link(explorer + '/block/' + d.block, 'Block ' + integer(d.block))} · ${priced} of ${rows.length} pools priced in USD</p>
 <p>Fee yield sums the estimated LP fee divided by modeled active depth after each swap. One basis point equals 0.01%. Top tx links to the transaction with the largest share of that yield. Estimates exclude gas and changes in token value.</p>
-<p>${link('https://github.com/bckfv49/robinhood-fee-flow-scanner/blob/main/docs/method.md', 'Calculation method')} · ${link('https://bckfv49.github.io/robinhood-fee-flow-scanner/', 'Open live scanner')}</p>
+<p>${link(repositoryURL + '/blob/main/docs/method.md', 'Calculation method')} · ${link(pagesURL, 'Open live scanner')}</p>
 ${d.blockHash ? '<small>' + escape(d.blockHash) + '</small>' : ''}
 </footer></main></body></html>`
 }

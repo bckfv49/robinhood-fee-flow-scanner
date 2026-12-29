@@ -19,11 +19,11 @@ type Metric = 1 | 2 | 3 | 4
 const labels = { 1: 'LP fees', 2: 'Volume', 3: 'Swaps', 4: 'Fee yield' }
 const value = (n: number, m: Metric) => (m === 4 ? basis(n) + ' bp' : m === 3 ? integer(n) : money(n))
 
-function chart(rows: Row[], d: Report, m: Metric) {
+export function chart(rows: Row[], d: Report, m: Metric) {
   const amount = rows.map((row) => {
     if (m < 3 && row.lp === null) return null
     const bins = Array<number>(bucketCount).fill(0)
-    for (const b of row.series) bins[b[0]] = b[m]
+    for (const b of row.series) bins[b[0]] = (bins[b[0]] ?? 0) + b[m]
     let sum = 0
     return bins.map((b) => (sum += b))
   })
@@ -44,7 +44,7 @@ function chart(rows: Row[], d: Report, m: Metric) {
     <div>${value(max, m)}</div>
     <svg viewBox="0 0 800 180" preserveAspectRatio="none" role="img" aria-label="Cumulative ${labels[m]} by selected pool">
     <path d="M0 12H800M0 64H800M0 116H800M0 168H800" stroke="var(--edge)" stroke-dasharray="4 4"/>${lines}</svg>
-    <div><span>${clock(d.start - 1)} UTC</span><span>${clock(d.end)} UTC</span></div></div>`
+    <div><span>${clock(d.start)} UTC</span><span>${clock(d.end)} UTC</span></div></div>`
 }
 export function compare(
   root: HTMLElement,

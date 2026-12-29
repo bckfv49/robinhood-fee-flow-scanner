@@ -1,3 +1,4 @@
+import { siteLinks } from '../src/links.ts'
 import { gunzipSync } from 'node:zlib'
 import { replay } from '../src/ranking.ts'
 import { packPeriods } from '../web/periods.ts'
@@ -9,11 +10,12 @@ import { select, defaultView } from '../web/selection.ts'
 import { reportHTML } from '../web/report.ts'
 import { endpoints } from '../web/providers.ts'
 import { build } from 'esbuild'
-import { readFile, writeFile, copyFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { resolve, basename } from 'node:path'
 
 const dir = 'dist/pages'
 const font = 'node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2'
+await rm(dir, { recursive: true, force: true })
 await mkdir(dir, { recursive: true })
 const worker = await build({
   entryPoints: ['web/scanner.ts'],
@@ -93,7 +95,7 @@ if (process.argv.includes('--fresh') || process.argv.includes('--archive')) {
 // even though this is a non-executable JSON data block.
 const styles = await readFile(dir + '/' + asset('.css'), 'utf8')
 const view = defaultView()
-const html = (await readFile('web/index.html', 'utf8'))
+const html = siteLinks(await readFile('web/index.html', 'utf8'))
   .replace('class="brand" href="/"', 'class="brand" href="./"')
   .replace('src="/mark.svg"', 'src="' + mark + '"')
   .replace('href="/mark.svg"', 'href="./mark.svg"')

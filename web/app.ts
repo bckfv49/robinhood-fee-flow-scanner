@@ -14,6 +14,7 @@ import {
   activeDuration,
 } from './format.ts'
 import { explorer, factory, manager, type Report, type Row } from '../src/model.ts'
+import { pagesURL } from '../src/links.ts'
 import { openReport } from './report.ts'
 import { timeRange } from './market.ts'
 import { draw } from './chart.ts'
@@ -43,6 +44,7 @@ const body = $('#body')
 const query = $<HTMLInputElement>('#query')
 const stateKey = 'fee-flow:screen:' + location.pathname
 let params = new URLSearchParams(location.hash.slice(1))
+let restore = true
 let savedView = ''
 if (!location.hash && location.protocol !== 'file:') {
   try {
@@ -101,15 +103,14 @@ function share(options: { pool?: string; comparison?: boolean; axis?: number } =
     if (options.axis) p.set('axis', String(options.axis))
   }
   const base =
-    location.protocol === 'file:'
-      ? 'https://bckfv49.github.io/robinhood-fee-flow-scanner/snapshot.html'
-      : location.origin + location.pathname
+    location.protocol === 'file:' ? pagesURL + 'snapshot.html' : location.origin + location.pathname
   void copy(
     base + '#' + p,
     paused || data.opening ? 'Live link copied. Use Report for these exact values.' : 'Link copied',
   )
 }
 function open(title: string, html: string) {
+  restore = false
   body.onclick = null
   dialog.classList.remove('wide')
   $('#dialog-title').textContent = title
@@ -436,17 +437,24 @@ function detail(id: string, bin?: number, fromCompare?: 1 | 2 | 3 | 4) {
     },
   })
 }
+// Once the visitor starts working, a delayed live report must not reopen a shared link.
+query.onfocus = () => {
+  restore = false
+}
 query.oninput = () => {
+  restore = false
   view.query = query.value
   reset()
 }
 $<HTMLSelectElement>('#order').onchange = () => {
+  restore = false
   const text = $<HTMLSelectElement>('#order').value
   view.order = text.slice(0, -1) as Key
   view.desc = text.endsWith('↓')
   reset('sort')
 }
 $<HTMLSelectElement>('#screens').onchange = () => {
+  restore = false
   const preset = applyScreen($<HTMLSelectElement>('#screens').value)
   if (!preset) return
   if ('filters' in preset) {
@@ -528,6 +536,7 @@ document.addEventListener('click', (e) => {
     if (row) detail(row.dataset.row!)
     return
   }
+  restore = false
   const d = btn.dataset
   if (d.window) {
     if (Number(d.window) === data?.seconds && seconds === data.seconds) return
@@ -675,7 +684,6 @@ $('#export').onclick = () => {
     'fee-flow-' + d.block + '-' + d.seconds + 's.csv',
   )
 }
-let restore = true
 window.addEventListener('hashchange', () => {
   paused = false
   params = new URLSearchParams(location.hash.slice(1))
@@ -733,7 +741,7 @@ async function refresh(windowChanged = false) {
   disconnected = false
   data = next
   render('data')
-  if (restore && data.end && !data.opening) {
+  if (restore && data.end && (!data.opening || data.opening === 'offline')) {
     restore = false
     const pool = params.get('pool')
     if (pool && isPoolId(pool)) detail(pool)
@@ -760,7 +768,7 @@ new ResizeObserver(([entry]) => {
   if (!$('#map').hidden) feeMap($('#map'), visible)
 }).observe($('#chart'))
 dialog.addEventListener('close', () => {
-  if (seconds !== data?.seconds || data?.webRpc || data?.opening) void refresh()
+  if (seconds !== data?.seconds || data?.mode !== 'replay' || data.opening) void refresh()
 })
 window.addEventListener('feedchange', () => {
   if (!document.hidden && !dialog.open) void refresh()

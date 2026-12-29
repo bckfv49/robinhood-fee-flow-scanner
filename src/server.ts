@@ -3,10 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Reader, Reorg } from './chain.ts'
-import { Alerts, message, telegram } from './alerts.ts'
+import { Alerts, alertDelivery, message, telegram } from './alerts.ts'
 import { defaultRule, historySeconds, windows, type Page, type Report, type Rule } from './model.ts'
 import { evidence, rank, summary } from './ranking.ts'
-import { storage } from './storage.ts'
+import { retentionDays, storage } from './storage.ts'
 
 const env = process.env
 function number(key: string, defaultValue: number, min = 0, max = 1e9) {
@@ -35,13 +35,27 @@ if (
   ![confirmations, port, backfill, rule.minSwaps].every(Number.isInteger)
 )
   throw Error('Check numeric settings and alert window')
-const db = await storage(replay ? undefined : env.DATABASE_URL, replay ? undefined : env.REDIS_URL)
+const db = await storage(
+  replay ? undefined : env.DATABASE_URL,
+  replay ? undefined : env.REDIS_URL,
+  replay ? undefined : retentionDays(env.RETENTION_DAYS),
+)
 let pages: Page[] = replay
   ? JSON.parse(gunzipSync(await readFile('data/mainnet.json.gz')).toString())
   : await db.restore()
 let alerts = new Alerts()
-let failed = false,
-  running = true
+let failed = false
+const shutdown = new AbortController()
+const { signal } = shutdown
+const delivery =
+  token && chat
+    ? alertDelivery(
+        () => alerts.pending,
+        db,
+        (row) => telegram(message(row, rule), token, chat),
+        signal,
+      )
+    : undefined
 const now = () => Math.floor(Date.now() / 1000)
 const state = (): Report['mode'] =>
   replay
@@ -52,42 +66,12 @@ const state = (): Report['mode'] =>
         ? 'syncing'
         : 'live'
 
-async function flushAlerts() {
-  if (!token || !chat) return
-  const queue = alerts.pending
-  for (const [id, p] of [...queue].slice(0, 3)) {
-    if (alerts.pending.get(id) !== p) continue
-    if (await db.claim(id)) {
-      if (alerts.pending.get(id) !== p) {
-        await db.release(id)
-        continue
-      }
-      try {
-        await telegram(message(p.row, rule), token, chat)
-      } catch {
-        // Move failed sends behind new crossings.
-        if (queue.get(id) === p) {
-          queue.delete(id)
-          queue.set(id, p)
-        }
-        await db.release(id)
-        console.error('Telegram delivery failed. Retrying while the pool qualifies.')
-        continue
-      }
-    }
-    if (queue.get(id) === p) queue.delete(id)
+async function pause(delay: number) {
+  try {
+    await wait(delay, undefined, { signal })
+  } catch (error) {
+    if (!signal.aborted) throw error
   }
-}
-
-let delivering = false
-function scheduleDelivery() {
-  if (delivering || !token || !alerts.pending.size) return
-  delivering = true
-  void flushAlerts()
-    .catch(() => console.error('Delivery queue unavailable'))
-    .finally(() => {
-      delivering = false
-    })
 }
 
 async function index() {
@@ -95,7 +79,7 @@ async function index() {
   let connected = false,
     size = 520
   reader.remember(pages)
-  while (running) {
+  while (!signal.aborted) {
     let delay = 5000
     try {
       if (!connected) {
@@ -106,7 +90,7 @@ async function index() {
       const previous = pages.at(-1)
       if (previous && (await reader.header(previous.to)).hash !== previous.hash) throw new Reorg()
       if (previous && previous.to >= height) {
-        await wait(delay)
+        await pause(delay)
         continue
       }
       const resume = previous && height - previous.to <= Math.max(backfill, 4000)
@@ -125,7 +109,7 @@ async function index() {
       if (state() === 'live') {
         const first = pages.find((p) => p.end > page.end - rule.window)!
         alerts.update(rank(pages, rule.window), rule, page.end, first.from)
-        scheduleDelivery()
+        delivery?.schedule()
       }
       if (to < height) delay = 100
       size = Math.min(520, size + 40)
@@ -148,7 +132,7 @@ async function index() {
         )
       }
     }
-    await wait(delay)
+    await pause(delay)
   }
 }
 
@@ -246,18 +230,27 @@ const server = createServer((req, res) => {
   }
   json(res, { error: 'Not found' }, 404)
 })
+let indexing: Promise<void> | undefined
 server.listen(port, host, () => {
   console.log(
     'Fee Flow ·',
     replay ? 'Recorded mainnet swaps' : 'Robinhood Chain · 4663',
     '· http://' + host + ':' + port,
   )
-  if (!replay) void index()
+  if (!replay && !signal.aborted) indexing = index()
 })
-for (const signal of ['SIGINT', 'SIGTERM'])
-  process.on(signal, async () => {
-    running = false
-    server.close()
+for (const event of ['SIGINT', 'SIGTERM'])
+  process.on(event, async () => {
+    if (signal.aborted) return
+    shutdown.abort()
+    const closed = new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => server.closeAllConnections(), 10000)
+      server.close(() => {
+        clearTimeout(timeout)
+        resolve()
+      })
+    })
+    await Promise.all([closed, indexing, delivery?.inFlight()])
     await db.close()
     process.exit(0)
   })

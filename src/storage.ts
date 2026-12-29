@@ -4,7 +4,18 @@ import { createClient } from 'redis'
 import { historySeconds, type Page, type Swap, type Hex } from './model.ts'
 
 const scope = 'fee-flow:4663:'
-export async function storage(db?: string, redisUrl?: string) {
+export function retentionDays(raw?: string) {
+  const value = raw?.trim()
+  if (!value) return
+  const days = Number(value)
+  // make_interval takes a signed 32-bit integer for its days argument.
+  if (!/^\d+$/.test(value) || days < 1 || days > 2147483647)
+    throw Error('RETENTION_DAYS must be a positive integer')
+  return days
+}
+
+export async function storage(db?: string, redisUrl?: string, days?: number) {
+  let nextCleanup = 0
   const sql = db ? postgres(db, { max: 2, connect_timeout: 6, onnotice: () => {} }) : null
   const cache = redisUrl
     ? createClient({
@@ -28,6 +39,18 @@ export async function storage(db?: string, redisUrl?: string) {
     await sql`CREATE INDEX IF NOT EXISTS flow_by_block ON flow_swaps(block_no)`
     await sql`CREATE INDEX IF NOT EXISTS flow_last_block ON flow_pages(last_block)`
     await sql`CREATE INDEX IF NOT EXISTS flow_end_time ON flow_pages(((meta->>'end')::bigint))`
+    if (days !== undefined) {
+      await sql.begin(async (t) => {
+        // Preserve the existing job and its schedule across routine restarts.
+        const [policy] = await t`SELECT (config->>'drop_after')::interval =
+          make_interval(days => ${days}::int) AS matches FROM timescaledb_information.jobs
+          WHERE hypertable_schema = current_schema() AND hypertable_name = 'flow_swaps'
+          AND proc_name = 'policy_retention'`
+        if (policy?.matches) return
+        if (policy) await t`SELECT remove_retention_policy('flow_swaps')`
+        await t`SELECT add_retention_policy('flow_swaps', drop_after => make_interval(days => ${days}::int))`
+      })
+    }
   }
   if (cache) {
     cache.on('error', () => console.error('Redis unavailable'))
@@ -65,6 +88,7 @@ export async function storage(db?: string, redisUrl?: string) {
     async save(page: Page) {
       if (!sql) return
       const { swaps, ...meta } = page
+      const cleanup = days !== undefined && Date.now() >= nextCleanup
       await sql.begin(async (t) => {
         // If a fork splits a saved batch, remove the entire invalid batch, including its prefix.
         const removed =
@@ -76,7 +100,11 @@ export async function storage(db?: string, redisUrl?: string) {
           await t`INSERT INTO flow_swaps
           SELECT to_timestamp((s->>'time')::bigint),(s->>'block')::bigint,(s->>'log')::int,s->>'pool',s
           FROM jsonb_array_elements(${JSON.stringify(swaps)}::text::jsonb) AS s`
+        if (cleanup)
+          await t`DELETE FROM flow_pages WHERE (meta->>'end')::bigint <
+            floor(extract(epoch FROM now() - make_interval(days => ${days}::int)))::bigint`
       })
+      if (cleanup) nextCleanup = Date.now() + 3600000
     },
     async claim(id: Hex) {
       return !cache || !!(await cache.set(scope + 'sent:' + id, '1', { NX: true, EX: 1800 }))
